@@ -38,7 +38,7 @@ nonlocal OOM recovery are unnecessary and unsupported.
 | [ConstitutiveIdentities](ConstitutiveIdentities/DESIGN.md) | child | Exact checked F/Q source-linear relations | All original rows and complete terminal scopes are retained | Relations grant no numerical rank, root, flow or history authority |
 | [PointEvaluation](../OSDIRuntime/PointEvaluation/DESIGN.md) | coordinates with | Exclusive session and library lifetime | Runtime owns the process adapter and public borrow | No raw pointer or borrowed span crosses process boundaries |
 | [OpenVAF compiler profile](../../../swift-openvaf/Tools/OpenVAFCompilerProfile/DESIGN.md) | depends on | Exact compiler and source-faithful generated program | Model equations remain compiler-owned | Program ABI and primitive-constant semantics are fixed by the qualified compiler profile |
-| [CoreSpice compensated transient](../../../CoreSpice/Sources/CoreSpiceAnalysis/CompensatedTransient/DESIGN.md) | used by | Compensated coordinates and strict residual gate | Circuit integration remains in-process | Newton aids do not establish final residual acceptance |
+| [CoreSpice compensated transient](../../../../Products/CoreSpice/Sources/CoreSpiceAnalysis/CompensatedTransient/DESIGN.md) | used by | Compensated coordinates and strict residual gate | Circuit integration remains in-process | Newton aids do not establish final residual acceptance |
 
 ## Architecture
 
@@ -243,7 +243,7 @@ qualification if selected. Native
 sanitizer checks and actual allocation/copy/IPC measurements cover the C ownership
 boundary. All test commands have external timeouts. Compiler opcode or constant
 changes require numeric, runtime and CoreSpice gate evidence to be rechecked
-together. The task ledger is [CoreSpice Progress](../../../CoreSpice/PROGRESS.md).
+together. The task ledger is [CoreSpice Progress](../../../../Products/CoreSpice/PROGRESS.md).
 
 The canonical numeric-profile.json is sorted compact UTF-8 without availability
 paths. It binds numeric/wire/program versions, target ABI, numeric archive/header
