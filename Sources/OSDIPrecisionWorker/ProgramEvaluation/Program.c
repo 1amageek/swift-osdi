@@ -78,6 +78,64 @@ static int claim(cs_precision_program *p, uint32_t r, uint32_t f) {
   p->owners[r] = f;
   return 1;
 }
+typedef struct {
+  const CSOsdiPrecisionPhiEdge *edges;
+  uint32_t count;
+} phi_span;
+
+/* The arena owns two aligned count-element arrays until this cold visit
+   returns. The caller checks their combined extent. Each stable scatter
+   partitions [0,count) exactly, so even the final prefix fits uint32_t.
+   Only copied keys move. The original edge order drives simultaneous writes. */
+static int distinct_phi_keys(void *scratch, const void *context) {
+  const phi_span *span = context;
+  uint64_t *keys = scratch, *next = keys + span->count;
+  for (uint32_t i = 0; i < span->count; i++) {
+    const CSOsdiPrecisionPhiEdge *edge = &span->edges[i];
+    keys[i] = ((uint64_t)edge->destination << 32) | edge->predecessor_block;
+  }
+  for (unsigned shift = 0; shift < 64; shift += 8) {
+    uint32_t offsets[256] = {0};
+    for (uint32_t i = 0; i < span->count; i++)
+      offsets[(keys[i] >> shift) & 255]++;
+    uint32_t base = 0;
+    for (unsigned j = 0; j < 256; j++) {
+      uint32_t length = offsets[j];
+      offsets[j] = base;
+      base += length;
+    }
+    for (uint32_t i = 0; i < span->count; i++)
+      next[offsets[(keys[i] >> shift) & 255]++] = keys[i];
+    uint64_t *swap = keys;
+    keys = next;
+    next = swap;
+  }
+  for (uint32_t i = 1; i < span->count; i++)
+    if (keys[i - 1] == keys[i])
+      return 0;
+  return 1;
+}
+
+static int unique_phi_pairs(const CSOsdiPrecisionPhiEdge *edges, uint32_t count) {
+  const size_t width = 2 * sizeof(uint64_t);
+  _Static_assert(sizeof(cs_precision_value) >= 2 * sizeof(uint64_t),
+                 "The final staging allocation must cover temporary keys");
+  if (count > 32 && width <= SIZE_MAX / count) {
+    phi_span span = {edges, count};
+    int result = cs_precision_arena_visit(width * count, distinct_phi_keys, &span);
+    if (result >= 0)
+      return result;
+  }
+  /* For tiny tables, or when even the smaller temporary reserve cannot
+     fit, preserve the exact invalid-program check before arena exhaustion. */
+  for (uint32_t i = 1; i < count; i++)
+    for (uint32_t j = 0; j < i; j++)
+      if (edges[i].destination == edges[j].destination &&
+          edges[i].predecessor_block == edges[j].predecessor_block)
+        return 0;
+  return 1;
+}
+
 static int instruction_types(cs_precision_program *p,
                              const CSOsdiPrecisionInstruction *i) {
   uint32_t op = i->opcode, a = type(p, i->a), b = type(p, i->b),
@@ -201,8 +259,8 @@ int cs_precision_program_open(cs_precision_program *p, const void *bytes,
   p->maximum_precision = control->maximum_precision_bits;
   p->owners = array(h->registers.count, 4);
   memset(p->owners, 255, (size_t)h->registers.count * 4);
-  p->phi_blocks = array(h->registers.count, 4);
-  memset(p->phi_blocks, 255, (size_t)h->registers.count * 4);
+  p->phi_index = array(h->registers.count, 4);
+  memset(p->phi_index, 255, (size_t)h->registers.count * 4);
   for (uint32_t j = 0; j < h->registers.count; j++)
     REQUIRE(p->registers[j].type >= 1 && p->registers[j].type <= 4 &&
             !p->registers[j].reserved);
@@ -369,17 +427,13 @@ int cs_precision_program_open(cs_precision_program *p, const void *bytes,
                 type(p, edge->source));
         if (p->owners[edge->destination] == NONE) {
           REQUIRE(claim(p, edge->destination, f));
-          p->phi_blocks[edge->destination] = b;
+          p->phi_index[edge->destination] = b;
         } else
           REQUIRE(p->owners[edge->destination] == f &&
-                  p->phi_blocks[edge->destination] == b);
-        for (uint32_t x = 0; x < k; x++) {
-          const CSOsdiPrecisionPhiEdge *previous =
-              &p->phi[block->first_phi_edge + x];
-          REQUIRE(previous->destination != edge->destination ||
-                  previous->predecessor_block != edge->predecessor_block);
-        }
+                  p->phi_index[edge->destination] == b);
       }
+      REQUIRE(unique_phi_pairs(p->phi + block->first_phi_edge,
+                               block->phi_edge_count));
     }
   }
   p->input_simulation = array(h->inputs.count, 4);
@@ -467,8 +521,13 @@ int cs_precision_program_open(cs_precision_program *p, const void *bytes,
       if (i->opcode == 74)
         REQUIRE(owned(p, i->aux, f));
     }
-    for (uint32_t k = 0; k < block->phi_edge_count; k++)
-      REQUIRE(owned(p, p->phi[block->first_phi_edge + k].source, f));
+    /* All destination claims are final. Reverse traversal leaves the first
+       local ordinal for each destination, including interleaved groups. */
+    for (uint32_t k = block->phi_edge_count; k > 0; k--) {
+      const CSOsdiPrecisionPhiEdge *edge = &p->phi[block->first_phi_edge + k - 1];
+      REQUIRE(owned(p, edge->source, f));
+      p->phi_index[edge->destination] = k - 1;
+    }
   }
   for (uint32_t j = 0; j < h->roots.count; j++) {
     const CSOsdiPrecisionRoot *q = &p->roots[j];
@@ -1342,11 +1401,12 @@ static int function(cs_precision_program *p, uint32_t index, const double *high,
     const CSOsdiPrecisionBlock *b = &p->blocks[block];
     if (!cs_precision_charge(&p->math, 1))
       return p->math.status;
-    uint32_t staged = 0;
+    uint32_t staged = 0, destinations = 0;
     uint32_t phi_count = poisoned_join == block ? 0 : b->phi_edge_count;
     poisoned_join = NONE;
     for (uint32_t j = 0; j < phi_count; j++) {
       const CSOsdiPrecisionPhiEdge *edge = &p->phi[b->first_phi_edge + j];
+      destinations += p->phi_index[edge->destination] == j;
       if (edge->predecessor_block == previous) {
         int status = observe_source(p, CS_SOURCE_PHI_STAGE, staged, edge->source);
         if (status) return status;
@@ -1355,22 +1415,10 @@ static int function(cs_precision_program *p, uint32_t index, const double *high,
           return status;
       }
     }
-    for (uint32_t j = 0; j < phi_count; j++) {
-      const CSOsdiPrecisionPhiEdge *edge = &p->phi[b->first_phi_edge + j];
-      int first = 1;
-      for (uint32_t k = 0; k < j; k++)
-        if (p->phi[b->first_phi_edge + k].destination == edge->destination)
-          first = 0;
-      if (first) {
-        int found = 0;
-        for (uint32_t k = 0; k < b->phi_edge_count; k++)
-          if (p->phi[b->first_phi_edge + k].destination == edge->destination &&
-              p->phi[b->first_phi_edge + k].predecessor_block == previous)
-            found = 1;
-        if (!found)
-          return BAD;
-      }
-    }
+    /* Each selected edge names a distinct destination by admission.
+       Test coverage after all stage events and before the first write. */
+    if (staged != destinations)
+      return BAD;
     staged = 0;
     for (uint32_t j = 0; j < phi_count; j++) {
       const CSOsdiPrecisionPhiEdge *edge = &p->phi[b->first_phi_edge + j];

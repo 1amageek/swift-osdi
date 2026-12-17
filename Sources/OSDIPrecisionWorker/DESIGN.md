@@ -252,3 +252,10 @@ normalized semantic flags, and worker.sha256. Its SHA is distinct from the full
 path-bearing build receipt and compiler semantic profile. External qualification
 checks both profile bytes and the embedded worker image identity; a caller-supplied
 digest alone does not establish qualification.
+
+The [phi contract](ProgramEvaluation/SPEC.md) preserves arbitrary input order,
+stage-before-write behavior, rejection and operation charges. Cold duplicate
+checking may borrow transient arena capacity before staging is allocated.
+The same worker owns the synchronous visit and release. No session, ABI,
+protocol or minimum ready arena size changes. Allocation counters include
+successful temporary reservations. New binaries need new artifact identities.

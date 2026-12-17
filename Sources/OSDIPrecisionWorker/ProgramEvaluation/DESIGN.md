@@ -250,3 +250,21 @@ The admitted compiler ABI permits signed-infinity REAL constants for source para
 [DecisionCover](../DecisionCover/DESIGN.md) consumes a separate internal exact-prefix replay operation. It uses the same admitted program/setup, three stages, topology and demand-validity rules. A missing ambiguous prefix decision returns a frontier; definite decisions are checked and appended. Real comparisons retain less/equal/greater and the original opcode; source Boolean casts retain sign/zero. A valid contradictory prefix can prove exclusion, while malformed/extra entries fail. Arithmetic cell events retain their exact primitive identity and boundaries. Undefined or unsupported arithmetic and incomplete loops never become excluded states. All replay and validation charge the existing cumulative work/step owner. This operation does not change chart 1–3 semantics or compiler ABI 1, and returns no physical authority.
 
 Frontier diagnostic usage is separate from the proof result and records executed steps and event writes after every started attempt, including refusal. Cover accounting consumes this telemetry before returning failure; no partial terminal/frontier certificate is published.
+
+## Phi validation and transfer
+
+[Contract](SPEC.md). A destination belongs to one block. During admission
+the per-register phi index records this block. Once all claims are final,
+a reverse pass stores the first local edge offset for each destination.
+No other block can overwrite the result. The index is immutable at execution.
+
+| Step | Representation | Bound and refusal |
+|---|---|---|
+| Duplicate test | Pack each pair into a 64-bit key. Stable least-significant-byte passes on two temporary arrays preserve multiplicity. After eight passes equal keys are adjacent. The wire table is never rearranged. | At most 16k temporary bytes plus 256 stack counters. For small blocks use a fixed upper bound on pairwise checks. If even the temporary reserve fails, retain exact pairwise validation to preserve refusal precedence before inevitable arena exhaustion. |
+| Select | Count first offsets while staging every matching edge in original order. Each selected destination is unique by admission. | One pass. A selected set contained in the destination set covers it exactly iff their sizes agree. Check after staging, before assignment. |
+| Assign | Replay the same ordered selection, using staged values only. | One pass. Preserve observer, charge and copy order including swaps, self references, poison and failure. |
+
+The control models in the verification tools check authorization to assign,
+scratch release, first-count coverage and simultaneous transfer. Differential
+worker checks own numerical, wire and resource equivalence. Only a separately
+identified build can establish measured performance.
