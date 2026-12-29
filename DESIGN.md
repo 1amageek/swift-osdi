@@ -27,6 +27,10 @@ Verification children include [runtime tests](Tests/OSDIRuntimeTests/DESIGN.md),
 
 The host-only [test support](Tests/OSDITestSupport/DESIGN.md) owns automatic cached native fixture preparation.
 
+[SPEC.md](SPEC.md) owns the 3.0 requirements and acceptance, and [the coverage table](Sources/COSDI/ABI/Coverage.json)
+classifies every item of the ABI header. This design describes the implemented contracts; a requirement
+that no section describes yet is still open work.
+
 ## Module Composition
 
 The version 2.0 source layout exposes four products: `OSDIContracts`,

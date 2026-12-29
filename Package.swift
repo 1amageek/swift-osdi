@@ -19,7 +19,7 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CGMP", pkgConfig: "gmp", providers: [.brew(["gmp"])]),
         .systemLibrary(name: "CMPFR", pkgConfig: "mpfr", providers: [.brew(["mpfr"])]),
-        .target(name: "COSDI", exclude: ["DESIGN.md", "Loading/DESIGN.md", "DeviceEvaluation/DESIGN.md",
+        .target(name: "COSDI", exclude: ["DESIGN.md", "ABI/Coverage.json", "Loading/DESIGN.md", "DeviceEvaluation/DESIGN.md",
                 "CompilerPrecision/DESIGN.md", "PrecisionProcess/DESIGN.md", "PrecisionProcess/DecisionCover/DESIGN.md", "PrecisionProcess/ConstitutiveIdentities/DESIGN.md"],
                 publicHeadersPath: "include"),
         .executableTarget(name: "OSDIPrecisionWorker", dependencies: ["COSDI", "CMPFR", "CGMP"],
