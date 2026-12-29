@@ -114,6 +114,7 @@ struct OSDIEvaluateReport: Codable {
         let maximumTimestep: Double?
         let modelFlags: UInt32
         let diagnostics: [Diagnostic]
+        let complete: OSDICompleteReport.Evaluation?
     }
     struct Prepared: Codable {
         let noiseSources: [NoiseSource]?
@@ -121,6 +122,8 @@ struct OSDIEvaluateReport: Codable {
         let parameterMetadata: [ParameterInfo]
         let resolvedParameters: [ResolvedParameter]
         let diagnostics: [Diagnostic]
+        let library: OSDICompleteReport.Library?
+        let complete: OSDICompleteReport.Prepared?
     }
     struct Failure: Codable {
         let reason: String
@@ -150,7 +153,7 @@ struct OSDIEvaluateReport: Codable {
     init(succeeded: Bool, requestBinding: Binding?, input: OSDIEvaluateRequest?,
          descriptor: Descriptor? = nil, prepared: Prepared? = nil,
          evaluation: Evaluation? = nil, failure: Failure? = nil) {
-        schemaVersion = input?.schemaVersion ?? 1; toolVersion = schemaVersion == 1 ? "swift-osdi/S2-schema1" : "swift-osdi/S4-schema2"; osdiABIVersion = "0.4"
+        schemaVersion = input?.schemaVersion ?? 1; toolVersion = schemaVersion == 1 ? "swift-osdi/S2-schema1" : schemaVersion == 2 ? "swift-osdi/S4-schema2" : "swift-osdi/3-schema3"; osdiABIVersion = "0.4"
         stage = input?.operation == "prepare" ? "osdi-preparation" : "osdi-point-evaluation"
         self.succeeded = succeeded
         self.requestBinding = requestBinding; self.input = input

@@ -171,10 +171,13 @@ def build(args):
     protocol_names = ['state', 'fatal', 'finish', 'stop', 'diagnostics', 'diagnostic_overflow',
                       'logged_error', 'limiting', 'unknown_flags', 'nonfinite_output', 'negative_noise', 'nonfinite_noise',
                       'time_state_charge', 'no_charge', 'negative_zero_noise', 'parameters']
-    for mode, name in enumerate(protocol_names):
+    recipes = [('protocol.c', 'PROTOCOL', mode, name) for mode, name in enumerate(protocol_names)]
+    recipes += [('capability.c', 'CAPABILITY', mode, name)
+                for mode, name in enumerate(['capability', 'negative_delay', 'setup_finish'])]
+    for source, prefix, mode, name in recipes:
         destination = output/('protocol-'+name+'.dylib')
         run([clang, '-std=c11', '-Wall', '-Wextra', '-Werror', '-dynamiclib', '-I', here,
-             f'-DPROTOCOL_MODE={mode}', fixtures/'protocol.c', '-o', destination],
+             f'-D{prefix}_MODE={mode}', fixtures/source, '-o', destination],
             output, 'compile-protocol-'+name, receipts)
         protocol_libraries[name] = {'path': str(destination), 'sha256': digest(destination), 'mode': mode}
     requests = json.loads((fixtures/'requests.json').read_text())['cases']

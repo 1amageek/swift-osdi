@@ -285,7 +285,7 @@ struct OSDIEvaluationTests {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
         let library = try await EvaluationArtifact(protocolPath("state", fixtures)).load()
         var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
-        #expect(model.jacobianEntries == [try OSDIJacobianEntry(equationNodeIndex: 0, unknownNodeIndex: 0)])
+        #expect(model.jacobianEntries == [try OSDIJacobianEntry(equationNodeIndex: 0, unknownNodeIndex: 0, structure: [.resistive])])
         let inputs = [3.0], previous = [2.0, 7.0]
         for _ in 0..<2 {
             // The helper compares this layout with the matrices.
@@ -326,8 +326,7 @@ struct OSDIEvaluationTests {
     @Test
     func flagsAndNonfiniteOutputNeverPublishAnEvaluationView() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
-        for (name, flags, code) in [("fatal", UInt32(2), Int32(17)), ("finish", 4, 17),
-                                   ("stop", 8, 17), ("limiting", 1, 17),
+        for (name, flags, code) in [("fatal", UInt32(2), Int32(17)),
                                    ("unknown_flags", 0x80000000, 17), ("nonfinite_output", 0, 19)] {
             let library = try await EvaluationArtifact(protocolPath(name, fixtures)).load()
             let options = try protocolOptions()
@@ -481,7 +480,7 @@ struct OSDIEvaluationTests {
                 for index in 0..<view.diagnosticCount { diagnostics.append(try view.diagnostic(at: index)) }
             } catch { return .failure(error) }
             return .success(Self(f: f, q: q, g: g, c: c, nextState: next,
-                                 flags: view.modelFlags, diagnostics: diagnostics))
+                                 flags: view.outcomes.rawValue, diagnostics: diagnostics))
         }
     }
 }

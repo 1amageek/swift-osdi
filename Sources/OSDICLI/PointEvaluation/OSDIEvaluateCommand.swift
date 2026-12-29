@@ -78,7 +78,7 @@ enum OSDIEvaluateCommand {
             let l = request.limits
             let limits = try OSDILoadLimits(maximumDescriptors: l.maximumDescriptors,
                 maximumMetadataBytes: l.maximumMetadataBytes, maximumStorageBytes: l.maximumStorageBytes)
-            let library = try await OSDINativeLibraryLoader().load(intent, source: source, limits: limits)
+            let library = try await OSDINativeLibraryLoader(limitFunctions: request.selectedLimitFunctions()).load(intent, source: source, limits: limits)
             do {
                 report = try evaluate(request, binding: binding, library: library, options: options)
             } catch { failure = error }
@@ -103,10 +103,12 @@ enum OSDIEvaluateCommand {
         var model = try OSDINativeModelPreparer().prepare(library: library,
             descriptorIndex: request.descriptorIndex, options: options)
         defer { model.close() }
-        let prepared = OSDIEvaluateReport.Prepared(noiseSources: request.schemaVersion == 2 ? model.noiseSources.map(OSDIEvaluateReport.NoiseSource.init) : nil, topology: .init(model.topology),
+        let prepared = OSDIEvaluateReport.Prepared(noiseSources: request.schemaVersion >= 2 ? model.noiseSources.map(OSDIEvaluateReport.NoiseSource.init) : nil, topology: .init(model.topology),
             parameterMetadata: model.parameterMetadata.map(OSDIEvaluateReport.ParameterInfo.init),
             resolvedParameters: model.resolvedParameters.map(OSDIEvaluateReport.ResolvedParameter.init),
-            diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init))
+            diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init),
+            library: request.schemaVersion == 3 ? .init(library) : nil,
+            complete: request.schemaVersion == 3 ? .init(model) : nil)
         let descriptor = OSDIEvaluateReport.Descriptor(library.descriptors[request.descriptorIndex],
             stride: library.descriptorStride)
         if request.operation == "prepare" {
@@ -122,8 +124,11 @@ enum OSDIEvaluateCommand {
               previousState.allSatisfy({ $0.isFinite }) else {
             throw OSDIEvaluateFailure.invalidUnknowns("Expected \(model.topology.activeUnknownCount) active unknowns and \(model.topology.stateCount) previous-state values; received \(localUnknowns.count) and \(previousState.count). Every value must be finite and follow prepared order.")
         }
+        let context = try request.evaluationContext()
+        let operatingPointNames = model.operatingPointMetadata.map { $0.names[0] }
+        let delayCount = model.topology.delays.count, noiseCount = context.mode == .noise ? model.noiseSources.count : 0
         let evaluated: Result<OSDIEvaluateReport.Evaluation, OSDIError> = try OSDINativeModelEvaluator().evaluate(
-            model: &model, context: try request.evaluationContext(), unknowns: localUnknowns.span,
+            model: &model, context: context, unknowns: localUnknowns.span,
             previousState: previousState.span) { view in
                 do throws(OSDIError) {
                     var diagnostics: [OSDIEvaluateReport.Diagnostic] = []
@@ -131,11 +136,36 @@ enum OSDIEvaluateCommand {
                     for index in 0..<view.diagnosticCount {
                         diagnostics.append(.init(try view.diagnostic(at: index)))
                     }
+                    var complete: OSDICompleteReport.Evaluation?
+                    if request.schemaVersion == 3 {
+                        var values: [OSDICompleteReport.NamedValue]?
+                        if context.includesOperatingPoint {
+                            var read: [OSDICompleteReport.NamedValue] = []
+                            for (index, name) in operatingPointNames.enumerated() {
+                                read.append(.init(name: name, value: .init(try view.operatingPointValue(at: index))))
+                            }
+                            values = read
+                        }
+                        var delays: [OSDICompleteReport.DelayValue] = []
+                        for index in 0..<delayCount {
+                            let delay = try view.delay(at: index)
+                            delays.append(.init(delaySeconds: delay.delaySeconds, maximumDelaySeconds: delay.maximumDelaySeconds))
+                        }
+                        var noise: [OSDICompleteReport.NoiseParameters] = []
+                        for index in 0..<noiseCount {
+                            guard let law = try view.noiseParameters(at: index) else { continue }
+                            noise.append(.init(index: index, power: law.power, exponent: law.exponent))
+                        }
+                        complete = .init(outcomes: OSDICompleteReport.names(view.outcomes), operatingPoint: values,
+                            resistiveLimitingCorrections: materialize(view.resistiveLimitingCorrections),
+                            reactiveLimitingCorrections: materialize(view.reactiveLimitingCorrections),
+                            delays: delays, noiseParameters: noise)
+                    }
                     return .success(.init(f: materialize(view.f), q: materialize(view.q), g: materialize(view.g),
                         c: materialize(view.c), nextState: materialize(view.nextState),
-                        noiseDensities: request.schemaVersion == 2 ? materialize(view.noiseDensities) : nil,
-                        maximumTimestep: request.schemaVersion == 2 ? view.maximumTimestep : nil,
-                        modelFlags: view.modelFlags, diagnostics: diagnostics))
+                        noiseDensities: request.schemaVersion >= 2 ? materialize(view.noiseDensities) : nil,
+                        maximumTimestep: request.schemaVersion >= 2 ? view.maximumTimestep : nil,
+                        modelFlags: view.outcomes.rawValue, diagnostics: diagnostics, complete: complete))
                 } catch { return .failure(error) }
             }
         return OSDIEvaluateReport(succeeded: true, requestBinding: binding, input: request,
@@ -185,6 +215,8 @@ enum OSDIEvaluateCommand {
                 // Preserve the pinned COSDI status while giving CLI callers an actionable category.
                 switch issue.code {
                 case 7, 20: reason = "resource_limit"
+                case 22, 23: reason = "limit_function"
+                case 25: reason = "delay_history_required"
                 case 12: reason = "unsupported_capability"
                 case 13, 14, 15, 21: reason = "invalid_parameter"
                 case 16: reason = "native_setup"

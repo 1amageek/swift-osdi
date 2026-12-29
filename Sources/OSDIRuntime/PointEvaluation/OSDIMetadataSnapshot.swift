@@ -8,6 +8,7 @@ internal struct OSDIMetadataSnapshot {
     let parameters: [OSDIParameterInfo]
     let resolved: [OSDIResolvedParameter]
     let diagnostics: [OSDIDiagnostic]
+    let setupOutcomes: OSDIEvaluationOutcomes
 
     init(library: OpaquePointer, evaluator: OpaquePointer, descriptor: OSDIDescriptorInfo,
          catalog: OSDIParameterCatalog, limits: OSDIEvaluationLimits) throws(OSDIError) {
@@ -41,7 +42,32 @@ internal struct OSDIMetadataSnapshot {
             catch let failure as OSDIContractError { throw .contract(failure) }
             catch { throw .host(operation: "copy node metadata", underlying: error) }
         }
-        do { topology = try OSDIPreparedTopology(nodes: nodes, activeUnknownCount: Int(info.active_unknown_count), stateCount: Int(info.state_count)) }
+        setupOutcomes = OSDIEvaluationOutcomes(rawValue: info.model_flags)
+        func input(_ pair: cs_osdi_node_pair) throws(OSDIContractError) -> OSDIModelInput {
+            try OSDIModelInput(positiveNodeIndex: Int(pair.positive),
+                negativeNodeIndex: pair.negative == UInt32.max ? nil : Int(pair.negative))
+        }
+        var inputs: [OSDIModelInput] = []; inputs.reserveCapacity(descriptor.inputCount)
+        for index in 0..<descriptor.inputCount {
+            var pair = cs_osdi_node_pair()
+            guard cs_osdi_input_info(library, UInt32(descriptor.index), UInt32(index), &pair, &error) == 0 else {
+                throw .native(NativeIssueBridge.issue(error))
+            }
+            do { inputs.append(try input(pair)) } catch { throw .contract(error) }
+        }
+        var delays: [OSDIDelayInfo] = []; delays.reserveCapacity(descriptor.delayCount)
+        for index in 0..<descriptor.delayCount {
+            var delay = cs_osdi_delay_info()
+            guard cs_osdi_delay_info_at(library, UInt32(descriptor.index), UInt32(index), &delay, &error) == 0 else {
+                throw .native(NativeIssueBridge.issue(error))
+            }
+            do {
+                delays.append(try OSDIDelayInfo(input: input(delay.input), outputNodeIndex: Int(delay.output_node),
+                    hasMaximumDelay: delay.has_maximum != 0))
+            } catch { throw .contract(error) }
+        }
+        do { topology = try OSDIPreparedTopology(nodes: nodes, activeUnknownCount: Int(info.active_unknown_count),
+            stateCount: Int(info.state_count), inputs: inputs, delays: delays) }
         catch { throw .contract(error) }
         var entries: [OSDIJacobianEntry] = []; entries.reserveCapacity(Int(info.jacobian_count))
         for index in 0..<Int(info.jacobian_count) {
@@ -49,7 +75,8 @@ internal struct OSDIMetadataSnapshot {
             guard position.equation_node < info.node_count, position.unknown_node < info.node_count else { throw .invalidRange }
             do {
                 entries.append(try OSDIJacobianEntry(equationNodeIndex: Int(position.equation_node),
-                    unknownNodeIndex: Int(position.unknown_node)))
+                    unknownNodeIndex: Int(position.unknown_node),
+                    structure: OSDIJacobianStructure(rawValue: position.structure)))
             } catch { throw .contract(error) }
         }
         jacobianEntries = entries
@@ -78,18 +105,13 @@ internal struct OSDIMetadataSnapshot {
         guard catalog.parameters.count == parameterCount else { throw .invalidRange }
         var values: [OSDIResolvedParameter] = []
         for (index, fact) in catalog.parameters.enumerated() {
-            if index < descriptor.parameterCount, fact.arrayLength == 0, fact.kind != .operatingPoint {
+            if index < descriptor.parameterCount, fact.kind != .operatingPoint {
                 let scopes: [OSDIParameterScope] = fact.kind == .instance ? [.model, .instance] : [.model]
                 for scope in scopes {
-                    var value = cs_osdi_value(), modelGiven: UInt32 = 0, instanceGiven: UInt32 = 0
-                    guard cs_osdi_evaluator_parameter(evaluator, UInt32(index), UInt32(scope.rawValue), &value,
-                        &modelGiven, &instanceGiven, &error) == 0 else { throw .native(NativeIssueBridge.issue(error)) }
-                    let resolvedValue: OSDIParameterValue
-                    switch value.value_type {
-                    case 0: resolvedValue = .real(value.real_value)
-                    case 1: resolvedValue = .integer(value.integer_value)
-                    case 2: resolvedValue = .string(try OSDINativeText.copy(value.string_value, maximumBytes: limits.maximumStringBytes))
-                    default: throw .invalidRange
+                    var modelGiven: UInt32 = 0, instanceGiven: UInt32 = 0
+                    let resolvedValue = try OSDINativeValue.copy(fact, maximumStringBytes: limits.maximumStringBytes) { element, value, error in
+                        cs_osdi_evaluator_parameter(evaluator, UInt32(index), UInt32(scope.rawValue), element, &value,
+                            &modelGiven, &instanceGiven, &error)
                     }
                     do {
                         values.append(try OSDIResolvedParameter(parameter: fact, scope: scope, value: resolvedValue,

@@ -11,7 +11,8 @@ struct EvaluationArtifact {
     let source: ArtifactRootCapability
     let loader: OSDINativeLibraryLoader
 
-    init(_ library: String) throws {
+    init(_ library: String, retention: OSDIStagedCopyRetention = .untilClose,
+         limitFunctions: [OSDILimitFunction] = []) throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("osdi-S2-input-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -28,7 +29,16 @@ struct EvaluationArtifact {
             budget: ArtifactAccessBudget(maximumPageByteCount: 65_536,
                 maximumTotalByteCount: 16_777_216, maximumPageCount: 4096,
                 maximumWorkUnitCount: 8192, maximumDurationNanoseconds: 5_000_000_000))
-        loader = OSDINativeLibraryLoader(stagingParentDirectory: directory)
+        loader = OSDINativeLibraryLoader(stagingParentDirectory: directory, stagedCopyRetention: retention, limitFunctions: limitFunctions)
+    }
+
+    /// Loads the artifact and leaves its source open for more loads from the same staging directory.
+    func loadAgain(limitFunctions: [OSDILimitFunction]) async throws -> OSDILibrary {
+        let limits = try OSDILoadLimits(maximumDescriptors: 16,
+            maximumMetadataBytes: 16_777_216, maximumStorageBytes: 16_777_216)
+        return try await OSDINativeLibraryLoader(stagingParentDirectory: loader.stagingParentDirectory,
+            stagedCopyRetention: loader.stagedCopyRetention, limitFunctions: limitFunctions)
+            .load(intent, source: source, limits: limits)
     }
 
     func load() async throws -> OSDILibrary {

@@ -10,6 +10,7 @@ import signal
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+CAPABILITY_NAMES = ('capability', 'negative_delay', 'setup_finish')
 PROTOCOL_NAMES = ('state', 'fatal', 'finish', 'stop', 'diagnostics', 'diagnostic_overflow',
                   'logged_error', 'limiting', 'unknown_flags', 'nonfinite_output',
                   'negative_noise', 'nonfinite_noise', 'time_state_charge', 'no_charge',
@@ -59,11 +60,13 @@ def main():
     fixtures = ROOT / 'Tests/OSDIEvaluationTests/Fixtures'
     commands = [run([clang, '--version'], output, 'clang-version')]
     libraries = {}
-    for mode, name in enumerate(PROTOCOL_NAMES):
+    recipes = [('protocol.c', 'PROTOCOL', mode, name) for mode, name in enumerate(PROTOCOL_NAMES)]
+    recipes += [('capability.c', 'CAPABILITY', mode, name) for mode, name in enumerate(CAPABILITY_NAMES)]
+    for source, prefix, mode, name in recipes:
         library = output / ('protocol-' + name + '.dylib')
         commands.append(run([clang, '-std=c11', '-Wall', '-Wextra', '-Werror', '-dynamiclib',
-                             '-I', header.parent, f'-DPROTOCOL_MODE={mode}',
-                             fixtures / 'protocol.c', '-o', library], output, name))
+                             '-I', header.parent, f'-D{prefix}_MODE={mode}',
+                             fixtures / source, '-o', library], output, name))
         libraries[name] = {'path': str(library), 'sha256': digest(library), 'mode': mode}
     worker = output / 'precision-transport-worker'
     commands.append(run([clang, '-std=c11', '-Wall', '-Wextra', '-Werror',
@@ -72,7 +75,7 @@ def main():
     manifest = {'schema': 'osdi.standalone-fixtures.v1', 'protocolLibraries': libraries,
                 'transportWorker': {'path': str(worker), 'sha256': digest(worker)},
                 'headerSHA256': digest(header), 'clang': {'path': str(clang), 'sha256': digest(clang)},
-                'sources': {name: digest(fixtures / name) for name in ('protocol.c', 'precision_transport_worker.c')},
+                'sources': {name: digest(fixtures / name) for name in ('protocol.c', 'capability.c', 'precision_transport_worker.c')},
                 'commands': commands}
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps({'manifest': str(output / 'manifest.json')}))

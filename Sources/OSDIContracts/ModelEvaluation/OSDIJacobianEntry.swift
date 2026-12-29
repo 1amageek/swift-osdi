@@ -4,11 +4,14 @@ public struct OSDIJacobianEntry: Sendable, Equatable {
     public let equationNodeIndex: Int
     /// The raw node whose unknown changes.
     public let unknownNodeIndex: Int
+    /// The declared parts of this position.
+    public let structure: OSDIJacobianStructure
 
-    /// Creates a position from two raw node indices.
-    public init(equationNodeIndex: Int, unknownNodeIndex: Int) throws(OSDIContractError) {
+    /// Creates a position from two raw node indices and its declared parts.
+    public init(equationNodeIndex: Int, unknownNodeIndex: Int, structure: OSDIJacobianStructure) throws(OSDIContractError) {
         guard equationNodeIndex >= 0, unknownNodeIndex >= 0 else { throw .invalidTopology }
         self.equationNodeIndex = equationNodeIndex
         self.unknownNodeIndex = unknownNodeIndex
+        self.structure = structure
     }
 }

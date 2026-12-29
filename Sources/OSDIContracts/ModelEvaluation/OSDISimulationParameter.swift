@@ -5,7 +5,7 @@ public struct OSDISimulationParameter: Sendable, Equatable {
 
     public init(name: String, value: OSDIParameterValue) throws(OSDIContractError) {
         guard !name.isEmpty, !name.utf8.contains(0), value.isValid,
-              value.type != .integer else { throw .invalidParameterValue }
+              value.type != .integer, value.arrayLength == 0 else { throw .invalidParameterValue }
         self.name = name
         self.value = value
     }

@@ -99,7 +99,8 @@ enum OSDIEvaluatePrecisionCommand {
             preparation: preparation, semanticProfile: ContentDigest(algorithm: .sha256, hexadecimalValue: request.semanticProfileSHA256), options: options)
         let prepared = OSDIEvaluateReport.Prepared(noiseSources: model.noiseSources.map(OSDIEvaluateReport.NoiseSource.init),
             topology: .init(model.topology), parameterMetadata: model.parameterMetadata.map(OSDIEvaluateReport.ParameterInfo.init),
-            resolvedParameters: model.resolvedParameters.map(OSDIEvaluateReport.ResolvedParameter.init), diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init))
+            resolvedParameters: model.resolvedParameters.map(OSDIEvaluateReport.ResolvedParameter.init), diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init),
+            library: nil, complete: nil)
         if request.operation == "evaluate", request.candidateHigh?.values.count != program.topology.activeUnknownCount {
             throw OSDIEvaluateFailure.invalidUnknowns("Precision coordinates must follow the complete prepared active map")
         }

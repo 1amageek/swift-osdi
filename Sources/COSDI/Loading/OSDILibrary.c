@@ -11,6 +11,7 @@
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <mach-o/loader.h>
 #include <mach-o/fat.h>
 #include <sys/stat.h>
@@ -24,6 +25,12 @@ struct cs_osdi_library {
     uint64_t stride;
     cs_osdi_descriptor_info_record *information;
     int validated;
+    OsdiLimFunction *limit_table;
+    int limit_functions_supplied;
+    cs_osdi_library_tables tables;
+    const OsdiNature *natures;
+    const OsdiDiscipline *disciplines;
+    const OsdiAttribute *attributes;
 };
 
 typedef struct cs_validation {
@@ -105,7 +112,18 @@ static int node_pair(OsdiNodePair pair, uint32_t nodes, int ground_second) {
 #define SPAN(field, count, type, optional) CHECK(span(v, d->field, count, sizeof(type), _Alignof(type), d->instance_size, optional, #field))
 #define CALLBACK(field) do { if (!d->field) return malformed(v, #field, "Required callback is null"); } while (0)
 
+static int valid_nature_reference(OsdiNatureRef reference, const cs_osdi_library_tables *tables) {
+    switch (reference.ref_type) {
+    case NATREF_NONE: return 1;
+    case NATREF_NATURE: return reference.index < tables->natures;
+    case NATREF_DISCIPLINE_FLOW:
+    case NATREF_DISCIPLINE_POTENTIAL: return reference.index < tables->disciplines;
+    default: return 0;
+    }
+}
+
 static int32_t validate_descriptor(cs_validation *v, const OsdiDescriptor *d,
+                                    const cs_osdi_library_tables *tables,
                                     cs_osdi_descriptor_info_record *info) {
     if (d->num_terminals > d->num_nodes || d->num_instance_params > d->num_params)
         return malformed(v, "counts", "Terminal or instance-parameter count exceeds its parent count");
@@ -146,8 +164,8 @@ static int32_t validate_descriptor(cs_validation *v, const OsdiDescriptor *d,
         CHECK(span(v, node->react_residual_off, 1, sizeof(double), _Alignof(double), d->instance_size, 1, "nodes.react_residual_off"));
         CHECK(span(v, node->resist_limit_rhs_off, 1, sizeof(double), _Alignof(double), d->instance_size, 1, "nodes.resist_limit_rhs_off"));
         CHECK(span(v, node->react_limit_rhs_off, 1, sizeof(double), _Alignof(double), d->instance_size, 1, "nodes.react_limit_rhs_off"));
-        if (d->unknown_nature[i].ref_type > NATREF_DISCIPLINE_POTENTIAL || d->residual_nature[i].ref_type > NATREF_DISCIPLINE_POTENTIAL)
-            return malformed(v, "nature", "Unknown nature-reference kind");
+        if (!valid_nature_reference(d->unknown_nature[i], tables) || !valid_nature_reference(d->residual_nature[i], tables))
+            return malformed(v, "nature", "Nature reference has no description");
     }
     uint32_t resistive = 0, reactive = 0;
     for (uint32_t i = 0; i < d->num_jacobian_entries; ++i) {
@@ -202,11 +220,109 @@ static int32_t validate_descriptor(cs_validation *v, const OsdiDescriptor *d,
     }
     *info = (cs_osdi_descriptor_info_record){d->name, info->name_length, d->num_nodes, d->num_terminals,
         d->num_jacobian_entries, d->num_states, d->num_collapsible, d->num_params, d->num_instance_params,
-        d->num_opvars, d->num_noise_src, d->instance_size, d->model_size};
+        d->num_opvars, d->num_noise_src, d->num_inputs, d->absdelay_count, d->instance_size, d->model_size};
     return CS_OSDI_SUCCESS;
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+/* Reads an optional exported table. Both symbols or neither must exist. */
+static int32_t exported_table(cs_validation *v, void *handle, const char *table_symbol, const char *length_symbol,
+                              uint64_t size, size_t alignment, const void **out, uint32_t *count) {
+    const void *entries = dlsym(handle, table_symbol);
+    const uint32_t *length = dlsym(handle, length_symbol);
+    *out = NULL; *count = 0;
+    if (!entries && !length) return CS_OSDI_SUCCESS;
+    if (!entries || !length || (uintptr_t)length % _Alignof(uint32_t))
+        return malformed(v, table_symbol, "Table and length must be exported together");
+    CHECK(table(v, entries, *length, size, alignment, table_symbol));
+    *out = entries; *count = *length;
+    return CS_OSDI_SUCCESS;
+}
+
+static int nature_index(uint32_t index, uint32_t count) { return index == UINT32_MAX || index < count; }
+static int attribute_range(uint32_t start, uint64_t count, uint32_t total) {
+    return !count || (uint64_t)start + count <= total;
+}
+
+static int32_t validate_tables(cs_validation *v, cs_osdi_library *library) {
+#define EXPORTED(symbol, type, out, count) CHECK(exported_table(v, library->handle, symbol, symbol "_LEN", \
+        sizeof(type), _Alignof(type), (const void **)(out), (count)))
+    cs_osdi_library_tables *t = &library->tables;
+    EXPORTED("OSDI_LIM_TABLE", OsdiLimFunction, &library->limit_table, &t->limit_functions);
+    EXPORTED("OSDI_NATURES", OsdiNature, &library->natures, &t->natures);
+    EXPORTED("OSDI_DISCIPLINES", OsdiDiscipline, &library->disciplines, &t->disciplines);
+    EXPORTED("OSDI_ATTRIBUTES", OsdiAttribute, &library->attributes, &t->attributes);
+#undef EXPORTED
+    for (uint32_t i = 0; i < t->limit_functions; ++i)
+        CHECK(text(v, library->limit_table[i].name, "OSDI_LIM_TABLE.name", NULL));
+    for (uint32_t i = 0; i < t->natures; ++i) {
+        const OsdiNature *nature = library->natures + i;
+        CHECK(text(v, nature->name, "OSDI_NATURES.name", NULL));
+        if (!valid_nature_reference((OsdiNatureRef){nature->parent_type, nature->parent}, t)
+            || !nature_index(nature->ddt, t->natures) || !nature_index(nature->idt, t->natures)
+            || !attribute_range(nature->attr_start, nature->num_attr, t->attributes))
+            return malformed(v, "OSDI_NATURES", "Nature refers to an absent description");
+    }
+    for (uint32_t i = 0; i < t->disciplines; ++i) {
+        const OsdiDiscipline *discipline = library->disciplines + i;
+        CHECK(text(v, discipline->name, "OSDI_DISCIPLINES.name", NULL));
+        uint64_t count = (uint64_t)discipline->num_flow_attr + discipline->num_potential_attr + discipline->num_user_attr;
+        if (!nature_index(discipline->flow, t->natures) || !nature_index(discipline->potential, t->natures)
+            || discipline->domain > DOMAIN_CONTINUOUS || !attribute_range(discipline->attr_start, count, t->attributes))
+            return malformed(v, "OSDI_DISCIPLINES", "Discipline has an unknown domain or refers to an absent description");
+    }
+    for (uint32_t i = 0; i < t->attributes; ++i) {
+        const OsdiAttribute *attribute = library->attributes + i;
+        CHECK(text(v, attribute->name, "OSDI_ATTRIBUTES.name", NULL));
+        if (attribute->value_type > ATTR_TYPE_REAL) return malformed(v, "OSDI_ATTRIBUTES", "Unknown attribute type");
+        if (attribute->value_type == ATTR_TYPE_STR) CHECK(text(v, attribute->value.string, "OSDI_ATTRIBUTES.value", NULL));
+    }
+    return CS_OSDI_SUCCESS;
+}
+
+static const cs_osdi_limit_function *matching_function(const OsdiLimFunction *entry,
+        const cs_osdi_limit_function *functions, uint32_t count) {
+    size_t length = strlen(entry->name);
+    for (uint32_t i = 0; i < count; ++i)
+        if (functions[i].argument_count == entry->num_args && functions[i].name.length == length
+            && !memcmp(functions[i].name.data, entry->name, length)) return functions + i;
+    return NULL;
+}
+
+/* Loads of one kept file share the image and its table. The process-wide lock makes the
+ * comparison and the writes one step, so no load sees a partial set, and a refused load
+ * changes nothing. Generated code reads an entry only for a limiting request, which needs
+ * an owner that completed this step. */
+static int32_t bind_limit_functions(cs_osdi_library *library, const cs_osdi_limit_function *functions,
+                                    uint32_t count, cs_osdi_error *error) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (!count) return CS_OSDI_SUCCESS;
+    if (!functions) return failure(error, CS_OSDI_INVALID_ARGUMENT, UINT32_MAX, "limit_functions", "Limit functions are null");
+    for (uint32_t i = 0; i < count; ++i)
+        if (!functions[i].address || !functions[i].name.data || !functions[i].name.length)
+            return failure(error, CS_OSDI_INVALID_ARGUMENT, UINT32_MAX, "limit_functions", "A limit function needs a name and an address");
+    int32_t status = CS_OSDI_SUCCESS;
+    if (pthread_mutex_lock(&lock))
+        return failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "limit_functions", "Limit-table lock is unavailable");
+    for (uint32_t i = 0; !status && i < library->tables.limit_functions; ++i) {
+        OsdiLimFunction *entry = library->limit_table + i;
+        const cs_osdi_limit_function *function = matching_function(entry, functions, count);
+        if (!function)
+            status = failure(error, CS_OSDI_LIMIT_FUNCTION_UNAVAILABLE, UINT32_MAX, "limit_functions",
+                "No function %.120s with %u arguments was supplied", entry->name, entry->num_args);
+        else if (entry->func_ptr && entry->func_ptr != function->address)
+            status = failure(error, CS_OSDI_LIMIT_FUNCTION_CONFLICT, UINT32_MAX, "limit_functions",
+                "The shared image already uses another function %.120s", entry->name);
+    }
+    for (uint32_t i = 0; !status && i < library->tables.limit_functions; ++i) {
+        OsdiLimFunction *entry = library->limit_table + i;
+        if (!entry->func_ptr) entry->func_ptr = (void *)matching_function(entry, functions, count)->address;
+    }
+    pthread_mutex_unlock(&lock);
+    if (!status) library->limit_functions_supplied = 1;
+    return status;
+}
+
 static uint32_t big32(const unsigned char *bytes) {
     return (uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 | (uint32_t)bytes[2] << 8 | bytes[3];
 }
@@ -262,6 +378,7 @@ static int32_t inspect_image(const char *path, const cs_osdi_limits *limits, cs_
 #endif
 
 int32_t cs_osdi_open(const char *path, const cs_osdi_limits *limits,
+                     const cs_osdi_limit_function *functions, uint32_t function_count,
                      cs_osdi_library **out_library, cs_osdi_error *error) {
     if (error) memset(error, 0, sizeof(*error));
     if (out_library) *out_library = NULL;
@@ -301,6 +418,8 @@ int32_t cs_osdi_open(const char *path, const cs_osdi_limits *limits,
     cs_validation validation = {limits->maximum_metadata_bytes, limits->maximum_storage_bytes, UINT32_MAX, error};
     status = table(&validation, library->descriptors, *count, *stride, _Alignof(OsdiDescriptor), "descriptors");
     if (status) goto failed;
+    status = validate_tables(&validation, library);
+    if (status) goto failed;
     status = consume(&validation, (uint64_t)*count * sizeof(cs_osdi_descriptor_info_record), "inspection_records");
     if (status) goto failed;
     if (*count) {
@@ -310,9 +429,11 @@ int32_t cs_osdi_open(const char *path, const cs_osdi_limits *limits,
     for (uint32_t i = 0; i < *count; ++i) {
         validation.index = i;
         const OsdiDescriptor *descriptor = (const OsdiDescriptor *)(library->descriptors + (uint64_t)i * *stride);
-        status = validate_descriptor(&validation, descriptor, library->information + i);
+        status = validate_descriptor(&validation, descriptor, &library->tables, library->information + i);
         if (status) goto failed;
     }
+    status = bind_limit_functions(library, functions, function_count, error);
+    if (status) goto failed;
     library->validated = 1;
     *out_library = library;
     return CS_OSDI_SUCCESS;
@@ -326,6 +447,7 @@ failed:
     free(library->information); free(library);
     return status;
 #else
+    (void)functions; (void)function_count;
     return failure(error, CS_OSDI_UNSUPPORTED_HOST, UINT32_MAX, "host", "Only macOS arm64 is qualified");
 #endif
 }
@@ -355,6 +477,54 @@ int32_t cs_osdi_descriptor_info(const cs_osdi_library *library, uint32_t index,
     if (index >= library->count)
         return failure(error, CS_OSDI_DESCRIPTOR_INDEX_OUT_OF_RANGE, index, "descriptor_index", "Descriptor index is out of range");
     *out_info = library->information[index];
+    return CS_OSDI_SUCCESS;
+}
+int cs_osdi_limiting_available(const cs_osdi_library *library) {
+    return !library->tables.limit_functions || library->limit_functions_supplied;
+}
+static cs_osdi_string_view view(const char *string) { return (cs_osdi_string_view){string, (uint64_t)strlen(string)}; }
+void cs_osdi_library_tables_info(const cs_osdi_library *library, cs_osdi_library_tables *out) {
+    if (out) *out = library && library->validated ? library->tables : (cs_osdi_library_tables){0};
+}
+/* Refuses an absent entry, output or validated owner. */
+static int32_t entry_status(const cs_osdi_library *library, const void *out, uint32_t index, uint32_t count, cs_osdi_error *error) {
+    if (error) memset(error, 0, sizeof(*error));
+    if (!library || !library->validated || !out || index >= count)
+        return failure(error, CS_OSDI_INVALID_ARGUMENT, UINT32_MAX, "table", "A validated owner, an output and an existing entry are required");
+    return CS_OSDI_SUCCESS;
+}
+int32_t cs_osdi_limit_function_at(const cs_osdi_library *library, uint32_t index,
+                                 cs_osdi_limit_function_info *out, cs_osdi_error *error) {
+    int32_t status = entry_status(library, out, index, library ? library->tables.limit_functions : 0, error);
+    if (!status) *out = (cs_osdi_limit_function_info){view(library->limit_table[index].name), library->limit_table[index].num_args};
+    return status;
+}
+int32_t cs_osdi_nature_at(const cs_osdi_library *library, uint32_t index, cs_osdi_nature_record *out, cs_osdi_error *error) {
+    int32_t status = entry_status(library, out, index, library ? library->tables.natures : 0, error);
+    if (status) return status;
+    const OsdiNature *n = library->natures + index;
+    *out = (cs_osdi_nature_record){view(n->name), n->parent_type, n->parent, n->ddt, n->idt, n->attr_start, n->num_attr};
+    return CS_OSDI_SUCCESS;
+}
+int32_t cs_osdi_discipline_at(const cs_osdi_library *library, uint32_t index, cs_osdi_discipline_record *out, cs_osdi_error *error) {
+    int32_t status = entry_status(library, out, index, library ? library->tables.disciplines : 0, error);
+    if (status) return status;
+    const OsdiDiscipline *d = library->disciplines + index;
+    *out = (cs_osdi_discipline_record){view(d->name), d->flow, d->potential, d->domain, d->attr_start,
+        d->num_flow_attr, d->num_potential_attr, d->num_user_attr};
+    return CS_OSDI_SUCCESS;
+}
+int32_t cs_osdi_attribute_at(const cs_osdi_library *library, uint32_t index, cs_osdi_string_view *out_name,
+                             cs_osdi_value *out, cs_osdi_error *error) {
+    int32_t status = entry_status(library, out_name ? out : NULL, index, library ? library->tables.attributes : 0, error);
+    if (status) return status;
+    const OsdiAttribute *a = library->attributes + index;
+    *out_name = view(a->name); *out = (cs_osdi_value){0};
+    switch (a->value_type) {
+    case ATTR_TYPE_STR: out->value_type = PARA_TY_STR; out->string_value = view(a->value.string); break;
+    case ATTR_TYPE_INT: out->value_type = PARA_TY_INT; out->integer_value = a->value.integer; break;
+    default: out->value_type = PARA_TY_REAL; out->real_value = a->value.real; break;
+    }
     return CS_OSDI_SUCCESS;
 }
 void *cs_osdi_allocate_zeroed(uint64_t bytes) { return bytes && bytes <= SIZE_MAX ? calloc(1, (size_t)bytes) : NULL; }

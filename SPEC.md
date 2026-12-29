@@ -45,15 +45,18 @@ serve blocks the release.
 - **LIM-1** The caller chooses one state for each evaluation: disabled, initializing or
   enabled. Disabled is the default.
 - **LIM-2** The caller chooses the limit functions when it loads the library. The SDK
-  offers the standard functions as an explicit choice and never installs them silently.
-- **LIM-3** Loading with limit functions fails if the model declares a name or an argument
-  count that the chosen set does not have. The error names the function.
+  offers the SPICE3F5 functions `pnjlim`, `fetlim` and `limvds` as an explicit choice and
+  never installs them silently. The caller can supply any other function.
+- **LIM-3** Loading with limit functions fails if the model declares a name and argument
+  count that the chosen functions do not have. The error names the function.
 - **LIM-4** A request for limiting fails if the model has a limit table and the library was
   loaded without limit functions.
-- **LIM-5** The result states whether the model limited a value, and gives the resistive
-  and reactive limiting corrections. Limiting is not a failure.
-- **LIM-6** Limit functions are pure: no shared mutable state. Bindings are complete before
-  the library is published and do not change afterwards.
+- **LIM-5** The result gives the resistive and reactive limiting corrections
+  `J (v_limited - v)` for each node. The caller subtracts them from the residual at `v`.
+- **LIM-6** One native image has one limit table. Loads that share the image (kept copies)
+  must choose the same functions. A different choice fails and changes nothing.
+- **LIM-7** Limited values are an outcome, not a failure. A model can report them also
+  while limiting is disabled, because `$discontinuity(-1)` sets the same flag.
 
 ### Array parameters
 
@@ -64,19 +67,21 @@ serve blocks the release.
 ### Delay
 
 - **DLY-1** The prepared topology lists each delay: input nodes, output node, and whether a
-  maximum delay exists.
+  maximum delay exists. The Jacobian of the model has no position for the row of an output
+  node, so the topology names the row that the caller must add.
 - **DLY-2** Each result gives the current delay and the maximum delay in seconds.
-- **DLY-3** The caller owns the delayed waveform and the equation of the output node. The
-  prepared model states this obligation. Preparation succeeds only if the caller declares
+- **DLY-3** A negative or nonfinite delay fails the evaluation. The caller owns the delayed
+  waveform and the equation of the output node. The prepared model states this obligation. Preparation succeeds only if the caller declares
   that it provides delay history.
 
 ### Simulation control
 
 - **CTL-1** `$finish` and `$stop` are outcomes of a successful evaluation. The result keeps
-  its values and states the request.
+  its values and states each request. Requests during setup are outcomes of the preparation.
 - **CTL-2** `$fatal`, a logged error and an unknown flag remain typed failures without a
   result.
-- **CTL-3** The caller can select the nodeset analysis.
+- **CTL-3** The caller can add the nodeset condition to a DC or transient-initialization
+  evaluation. Other modes refuse it.
 
 ### Physical descriptions
 
@@ -89,8 +94,8 @@ serve blocks the release.
 ### Noise
 
 - **NOI-1** Sources state their type: white, flicker or table.
-- **NOI-2** The caller can read the density at a frequency, or the power and exponent of
-  the sources that the ABI describes that way.
+- **NOI-2** The caller can read the density at a frequency, and the power and exponent of
+  each white or flicker source. A table source has no such pair and states that.
 - **NOI-3** A nonfinite noise value fails the evaluation.
 
 ### Retained guarantees
@@ -111,43 +116,80 @@ serve blocks the release.
 
 ### Performance
 
-The time inside the model belongs to the model. The SDK owns the time around it.
+The model owns the time of its callbacks. The SDK owns the time that it adds to them.
 
-- **PRF-1** One evaluation with the entries layout takes at most 1.10 times the direct ABI
-  call, as a median, for each of the four families.
-- **PRF-2** Repeated evaluation performs no heap allocation in the SDK.
-- **PRF-3** An unused option costs no measurable time.
+- **PRF-1** For each of the four families, the SDK adds at most 100 ns to one evaluation
+  with the entries layout: the median SDK time minus the median time of the same direct ABI
+  callbacks, measured alternately in one process.
+- **PRF-2** Repeated evaluation allocates no heap memory.
+- **PRF-3** Not requesting an option costs nothing measurable: the result of PRF-1 holds
+  with every option present in the API and none requested.
 
-The 2.1.0 baseline for PRF-1 on 2026-12-30 is 1.13 (BULK), 1.13 (CMG), 1.03 (IMG) and
-1.07 (SOI). PRF-2 holds as unchanged live blocks; 3.0 must count allocations.
+One run of 2.1.0 on 2026-12-30 added 145 ns (BULK), 155 ns (CMG), 55 ns (IMG) and 98 ns
+(SOI). The host was not quiet, so these numbers only motivate the target.
 
 ## Scope
 
 - Host: macOS 26 or later, Apple arm64, Swift 6.4.3. This is the whole scope of 3.0.
   Another host needs its own loader, its own evidence and a new release decision.
-- Sharing one model card between instances is outside 3.0. Each prepared model owns its
-  model data. Results are the same; only memory and setup time differ.
+- Sharing one model card between instances is outside 3.0. The shared step
+  (`setup_model`) takes 0.6 to 1.2 microseconds for the four families, and its storage
+  takes 7 to 16 KB. Results are the same with or without sharing.
 
 ## Acceptance
 
-| Requirements | Evidence | Where |
-|---|---|---|
-| COV | `ABICoverageTests` compares the header with the table | CI |
-| OPV, LIM, DLY, CTL, NAT, NOI | C protocol fixtures: success and failure | CI |
-| OPV, LIM, DLY, CTL, NAT, NOI | Models from the pinned OpenVAF compiler against a direct ABI call | Local receipt |
-| ARR | C protocol fixture only. The pinned compiler rejects array parameters | CI |
-| RET | Existing suites, Address Sanitizer and Thread Sanitizer | CI and local |
-| ACC | `verify_families.py` for four families, 36 cases, all contexts | Local receipt |
-| PRF | Alternating direct and SDK runs in one session on a quiet host | Local receipt |
+Each requirement has the evidence below. `ABICoverageTests` fails if a requirement has no
+row, or if a named test or tool does not exist.
 
-All rows are required for the release. Local receipts exist because the compiled models
-are not redistributed. They bind the exact source commit, model, compiler and tool hashes.
-A missing receipt blocks the release.
+| Requirement | Evidence |
+|---|---|
+| COV-1 | `everyABIItemHasExactlyOneClass` |
+| COV-2 | `everyClassHasARequirementOrAReason` |
+| OPV-1 | `operatingPointValuesMatchTheirMetadata`, `verify_capabilities.py` |
+| OPV-2 | `operatingPointReadsNeedARequest` |
+| OPV-3 | `nonfiniteOperatingPointValueDoesNotFailTheEvaluation` |
+| LIM-1 | `limitingStatesReachTheModel` |
+| LIM-2 | `standardLimitFunctionsFollowSPICE3F5` |
+| LIM-3 | `missingLimitFunctionIsNamed` |
+| LIM-4 | `limitingWithoutFunctionsIsRefused` |
+| LIM-5 | `limitingStatesReachTheModel`, `verify_capabilities.py` |
+| LIM-6 | `ConcurrentLimitBinding` |
+| LIM-7 | `limitedValuesAreAnOutcomeWhileLimitingIsDisabled` |
+| ARR-1 | `arrayParametersAreAssignedAndReadCompletely` |
+| ARR-2 | `mismatchedArraysAreRefused` |
+| DLY-1 | `delaysNameTheirNodes` |
+| DLY-2 | `delaysNameTheirNodes`, `verify_capabilities.py` |
+| DLY-3 | `delayObligationsAreEnforced` |
+| CTL-1 | `finishAndStopKeepTheResult`, `verify_capabilities.py` |
+| CTL-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView` |
+| CTL-3 | `nodesetReachesTheModel`, `verify_capabilities.py` |
+| NAT-1 | `naturesAndDisciplinesAreReadCompletely`, `verify_capabilities.py` |
+| NAT-2 | `nodeNaturesResolve` |
+| NAT-3 | `inputsAndConstantEntriesAreFacts` |
+| NOI-1 | `noiseParametersReproduceTheDensity` |
+| NOI-2 | `noiseParametersReproduceTheDensity`, `verify_capabilities.py` |
+| NOI-3 | `contextValidationAndNonfiniteSpectraNeverPublishViews` |
+| RET-1 | `modelsOfOneImageKeepIndependentStateDuringConcurrentEvaluation` |
+| RET-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView` |
+| RET-3 | `OSDIPrecisionTests` |
+| ACC-1 | `verify_families.py` |
+| ACC-2 | `optionsLeaveOtherValuesUnchanged` |
+| PRF-1 | `verify_performance.py` |
+| PRF-2 | `verify_performance.py` |
+| PRF-3 | `verify_performance.py` |
+
+CI runs all Swift tests. `verify_families.py`, `verify_capabilities.py` and
+`verify_performance.py` need compiled models that are not redistributed, so they run
+locally and write a receipt with the exact source commit, model, compiler and tool hashes.
+`release_gate.py` refuses a release whose commit lacks a passing receipt. The pinned
+compiler rejects array parameters, so only the C protocol fixture verifies ARR.
 
 ## Formal verification
 
-3.0 adds no lifecycle state and no new concurrent transition: limit bindings are complete
-before publication (LIM-6), and all new values belong to one exclusively owned model.
-The existing lifecycle contract stays valid, so no new model checking precedes the
-implementation. A design that needs a mutable binding after publication must return to
-this step first.
+3.0 adds one shared transition: a limit table goes from empty to one complete set of
+functions and stays there until the image unloads. One process-wide lock covers the
+comparison and the writes, so a load sees the table either empty or complete. No other
+state takes part, and no evaluation reads the table before its own load finished.
+This single critical section needs no model checking; `ConcurrentLimitBinding` tests it.
+All other new values belong to one exclusively owned model. The existing lifecycle
+contract stays valid.

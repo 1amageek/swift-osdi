@@ -7,12 +7,20 @@ import OSDIContracts
 public struct OSDINativeLibraryLoader: OSDILibraryLoading {
     public let stagingParentDirectory: URL
     public let stagedCopyRetention: OSDIStagedCopyRetention
+    /// The functions for the limit table of each loaded library.
+    public let limitFunctions: [OSDILimitFunction]
 
     /// Creates a loader that stages model files in `stagingParentDirectory`.
+    ///
+    /// With `limitFunctions`, loading fails if a function that the library needs is absent.
+    /// Without them, the library loads, but an evaluation that requests limiting fails if the
+    /// library has a limit table.
     public init(stagingParentDirectory: URL = FileManager.default.temporaryDirectory,
-                stagedCopyRetention: OSDIStagedCopyRetention = .untilClose) {
+                stagedCopyRetention: OSDIStagedCopyRetention = .untilClose,
+                limitFunctions: [OSDILimitFunction] = []) {
         self.stagingParentDirectory = stagingParentDirectory
         self.stagedCopyRetention = stagedCopyRetention
+        self.limitFunctions = limitFunctions
     }
 
     public func load(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing,
@@ -28,8 +36,10 @@ public struct OSDINativeLibraryLoader: OSDILibraryLoading {
             maximum_storage_bytes: limits.maximumStorageBytes)
         var handle: OpaquePointer?
         var issue = cs_osdi_error()
-        let status = image.file.path.withCString {
-            cs_osdi_open($0, &nativeLimits, &handle, &issue)
+        let status = OSDILimitFunction.withNative(limitFunctions) { functions in
+            image.file.path.withCString {
+                cs_osdi_open($0, &nativeLimits, functions.baseAddress, UInt32(functions.count), &handle, &issue)
+            }
         }
         if status == CS_OSDI_CLOSE_FAILED, let handle {
             let primary = OSDIError.native(NativeIssueBridge.issue(issue))

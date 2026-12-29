@@ -74,4 +74,33 @@ import Testing
             }
         }
     }
+
+    /// Every requirement needs an acceptance row, and every named test or tool must exist.
+    @Test func everyRequirementHasExistingEvidence() throws {
+        let specification = try Self.text("SPEC.md")
+        let requirements = specification.matches(of: /\*\*([A-Z]{3}-\d+)\*\*/).map { String($0.1) }
+        let rows = specification.matches(of: /\n\| ([A-Z]{3}-\d+) \| ([^|\n]+) \|/)
+        #expect(Set(requirements).count == requirements.count, "A requirement is defined twice")
+        #expect(rows.map { String($0.1) }.sorted() == requirements.sorted(), "Requirements and rows differ")
+        var testSources = "", tools: Set<String> = []
+        for directory in ["Tests", "Tools"] {
+            let files = try #require(FileManager.default.enumerator(at: Self.root.appendingPathComponent(directory),
+                                                                    includingPropertiesForKeys: nil))
+            for case let file as URL in files {
+                if file.pathExtension == "py" { tools.insert(file.lastPathComponent) }
+                if directory == "Tests", file.pathExtension == "swift" {
+                    testSources += try String(contentsOf: file, encoding: .utf8)
+                }
+            }
+        }
+        for row in rows {
+            let names = row.2.matches(of: /`([^`]+)`/).map { String($0.1) }
+            #expect(!names.isEmpty, "\(row.1) names no evidence")
+            for name in names {
+                let exists = name.hasSuffix(".py") ? tools.contains(name)
+                    : testSources.contains("func \(name)(") || testSources.contains("struct \(name) {")
+                #expect(exists, "\(row.1) names the missing evidence \(name)")
+            }
+        }
+    }
 }

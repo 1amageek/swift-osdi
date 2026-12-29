@@ -5,10 +5,12 @@ public struct OSDIPreparationOptions: Sendable, Equatable {
     public let temperatureKelvin: Double
     public let connectedTerminalCount: Int
     public let limits: OSDIEvaluationLimits
+    /// `true` if the caller keeps the history of delayed waveforms and adds their equations.
+    public let suppliesDelayHistory: Bool
 
     public init(parameters: [OSDIParameterAssignment], simulationParameters: [OSDISimulationParameter],
                 temperatureKelvin: Double, connectedTerminalCount: Int,
-                limits: OSDIEvaluationLimits) throws(OSDIContractError) {
+                limits: OSDIEvaluationLimits, suppliesDelayHistory: Bool = false) throws(OSDIContractError) {
         guard temperatureKelvin.isFinite, temperatureKelvin > 0,
               connectedTerminalCount >= 0 else { throw .invalidPreparation }
         var names = Set<String>()
@@ -20,5 +22,6 @@ public struct OSDIPreparationOptions: Sendable, Equatable {
         self.temperatureKelvin = temperatureKelvin
         self.connectedTerminalCount = connectedTerminalCount
         self.limits = limits
+        self.suppliesDelayHistory = suppliesDelayHistory
     }
 }

@@ -55,12 +55,14 @@ internal final class OSDILibraryOwner: Sendable {
                         jacobianEntryCount: Int(info.jacobian_entries), stateCount: Int(info.states),
                         collapsibleCount: Int(info.collapsible), parameterCount: Int(info.parameters),
                         instanceParameterCount: Int(info.instance_parameters), operatingPointCount: Int(info.opvars),
-                        noiseSourceCount: Int(info.noise_sources), instanceByteCount: instanceBytes, modelByteCount: modelBytes))
+                        noiseSourceCount: Int(info.noise_sources),
+                        inputCount: Int(info.inputs), delayCount: Int(info.delays), instanceByteCount: instanceBytes, modelByteCount: modelBytes))
                 } catch { throw OSDIError.contract(error) }
             }
+            let descriptions = try OSDILibraryDescriptions(library: handle, maximumTextBytes: limits.maximumMetadataBytes)
             let stride = cs_osdi_descriptor_stride(handle)
             return OSDILibrary(owner: OSDILibraryOwner(handle: handle, stagingDirectory: stagingDirectory),
-                descriptors: descriptors, reference: reference, descriptorStride: stride, limits: limits)
+                descriptors: descriptors, descriptions: descriptions, reference: reference, descriptorStride: stride, limits: limits)
         } catch let primary as OSDIError {
             let cleanup = OSDIPendingLibraryCleanup(handle: handle, stagingDirectory: stagingDirectory)
             do { try cleanup.close() }

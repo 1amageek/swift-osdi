@@ -23,7 +23,8 @@ actor ProtocolFixtureCache {
 
     private static func decode(_ path: URL) throws -> ProtocolFixtureManifest {
         let manifest = try JSONDecoder().decode(ProtocolFixtureManifest.self, from: Data(contentsOf: path))
-        guard manifest.schema == "osdi.standalone-fixtures.v1", manifest.protocolLibraries.count == 16 else {
+        guard manifest.schema == "osdi.standalone-fixtures.v1", 
+              Set(manifest.protocolLibraries.keys) == Set(ProtocolFixturePreparation.names + ProtocolFixturePreparation.capabilityNames) else {
             throw EvaluationFixtureError.invalidReference("invalid standalone fixture manifest")
         }
         return manifest

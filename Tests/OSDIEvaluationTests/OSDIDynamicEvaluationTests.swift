@@ -96,7 +96,6 @@ struct OSDIDynamicEvaluationTests {
     @Test
     func signedWhiteNoiseUsesFixedBiasMagnitudeAndCanonicalZero() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
-        #expect(fixtures.protocolLibraries.count == 16)
         let limits = try EvaluationFixtureRequest.limits()
         let context = try OSDIEvaluationContext(mode: .noise, timeSeconds: 0, noiseFrequencyHz: 10)
         for (name, expected) in [("negative_noise", 1.0), ("negative_zero_noise", 0.0)] {
@@ -188,6 +187,7 @@ struct OSDIDynamicEvaluationTests {
                 case .real(let value): base.append("p:\(scope):r:\(parameter.name)=\(value)")
                 case .integer(let value): base.append("p:\(scope):i:\(parameter.name)=\(value)")
                 case .string(let value): base.append("p:\(scope):s:\(parameter.name)=\(value)")
+                default: throw EvaluationFixtureError.invalidReference("array parameter in a scalar fixture")
                 }
             }
             try #require(rawNodes.count == model.topology.nodes.count, "\(point.id): raw topology")
@@ -282,7 +282,7 @@ struct OSDIDynamicEvaluationTests {
             unknowns: x.span, previousState: previous.span) { view in
             PointValues(f: copyValues(view.f), q: copyValues(view.q), g: copyValues(view.g),
                 c: copyValues(view.c), noise: copyValues(view.noiseDensities), nextState: copyValues(view.nextState),
-                flags: view.modelFlags, maximumTimestep: view.maximumTimestep)
+                flags: view.outcomes.rawValue, maximumTimestep: view.maximumTimestep)
         }
     }
 

@@ -306,6 +306,8 @@ internal enum OSDIPrecisionControlledSnapshotBuilder {
                     case .real(let v): return v.bitPattern
                     case .integer(let v): return UInt64(bitPattern: Int64(v))
                     case .string(let text): let pair = try appendText(text); return UInt64(pair.0) | UInt64(pair.1) << 32
+                    // The precision program format has no array parameters.
+                    case .realArray, .integerArray, .stringArray: throw OSDIError.invalidRange
                     }
                 }
                 for ordinal in 0..<Int(header.parameters.count) {

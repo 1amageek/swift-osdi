@@ -1,4 +1,4 @@
-/// Effective scalar value and explicit-given fact, read after generated setup.
+/// Effective value and explicit-given fact, read after generated setup.
 public struct OSDIResolvedParameter: Sendable, Equatable {
     public let parameter: OSDIParameterInfo
     public let scope: OSDIParameterScope
@@ -7,7 +7,7 @@ public struct OSDIResolvedParameter: Sendable, Equatable {
 
     public init(parameter: OSDIParameterInfo, scope: OSDIParameterScope,
                 value: OSDIParameterValue, isGiven: Bool) throws(OSDIContractError) {
-        guard parameter.arrayLength == 0, parameter.kind != .operatingPoint,
+        guard parameter.arrayLength == value.arrayLength, parameter.kind != .operatingPoint,
               parameter.type == value.type, value.isValid,
               scope != .instance || parameter.kind == .instance else { throw .invalidParameterValue }
         self.parameter = parameter

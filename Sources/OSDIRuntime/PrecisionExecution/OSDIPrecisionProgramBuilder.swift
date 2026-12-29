@@ -74,6 +74,8 @@ internal enum OSDIPrecisionProgramBuilder {
             case .real(let value): return value.bitPattern
             case .integer(let value): return UInt64(bitPattern: Int64(value))
             case .string(let value): let p = try appendString(value); return UInt64(p.0) | UInt64(p.1) << 32
+            // The precision program format has no array parameters.
+            case .realArray, .integerArray, .stringArray: throw .invalidRange
             }
         }
         func type(_ value: OSDIParameterType) -> UInt32 { switch value { case .real: 1; case .integer: 2; case .string: 4 } }

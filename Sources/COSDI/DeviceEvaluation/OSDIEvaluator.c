@@ -23,6 +23,15 @@ struct cs_osdi_evaluator {
     double *noise_densities;
     double *f;
     double *q;
+    double *limit_f;
+    double *limit_q;
+    double *noise_powers;
+    double *noise_exponents;
+    cs_osdi_delay_value *delays;
+    int limiting_available;
+    int operating_point_ready;
+    int noise_ready;
+    int noise_parameters_ready;
     double *g;
     double *c;
     uint32_t jacobian_count;
@@ -37,6 +46,7 @@ struct cs_osdi_evaluator {
     int diagnostic_overflow;
     int logged_error;
     uint32_t model_flags;
+    uint32_t setup_flags;
     int32_t failure_code;
 };
 
@@ -113,8 +123,9 @@ static void log_message(void *handle, const char *message, uint32_t level) {
 }
 static int32_t check_callback(cs_osdi_evaluator *e, cs_osdi_error *error, int setup) {
     if (e->diagnostic_overflow) return issue(e, error, CS_OSDI_DIAGNOSTIC_LIMIT, "diagnostics", "Native diagnostic budget exceeded");
-    if (e->model_flags) return issue(e, error, setup ? CS_OSDI_SETUP_FAILED : CS_OSDI_EVALUATION_FAILED,
-                                     "model_flags", "Native model requested fatal, finish, stop, limiting or an unknown outcome");
+    uint32_t outcomes = EVAL_RET_FLAG_FINISH | EVAL_RET_FLAG_STOP | (setup ? 0 : EVAL_RET_FLAG_LIM);
+    if (e->model_flags & ~outcomes) return issue(e, error, setup ? CS_OSDI_SETUP_FAILED : CS_OSDI_EVALUATION_FAILED,
+                                     "model_flags", "Native model reported a fatal error or an unknown outcome");
     if (e->logged_error) return issue(e, error, setup ? CS_OSDI_SETUP_FAILED : CS_OSDI_EVALUATION_FAILED,
                                       "diagnostics", "Native model logged an error");
     return 0;
@@ -127,6 +138,7 @@ static int32_t check_setup(cs_osdi_evaluator *e, OsdiInitInfo *result, cs_osdi_e
     int invalid = count && !result->errors;
     free(result->errors); result->errors = NULL;
     int32_t status = check_callback(e, error, 1);
+    e->setup_flags |= e->model_flags;
     if (!status && count) status = issue(e, error, invalid ? CS_OSDI_MALFORMED_DESCRIPTOR : CS_OSDI_SETUP_FAILED,
                                        "setup_errors", invalid ? "Native setup returned a null error array" : "Native parameter initialization was rejected");
     if (error) { error->setup_error_count = count; error->setup_error_code = first.code;
@@ -167,13 +179,19 @@ static int32_t bind_topology(cs_osdi_evaluator *e, cs_osdi_error *error) {
         uint64_t position = (uint64_t)row * n + column;
         if (e->c[position] == 0) continue;
         e->g[position] = e->jacobian_count;
-        e->jacobian[e->jacobian_count++] = (cs_osdi_jacobian_position){row, column};
+        e->jacobian[e->jacobian_count++] = (cs_osdi_jacobian_position){row, column, 0};
     }
     double **resistive = (double **)((unsigned char *)e->instance + d->jacobian_ptr_resist_offset);
     for (uint32_t i = 0; i < d->num_jacobian_entries; ++i) {
         const OsdiJacobianEntry *entry = d->jacobian_entries + i;
         uint32_t slot = (uint32_t)e->g[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2];
         resistive[i] = e->jacobian_g + slot;
+        /* A repeated position is constant only if every contribution is constant. */
+        cs_osdi_jacobian_position *position = e->jacobian + slot;
+        uint32_t constant = JACOBIAN_ENTRY_RESIST_CONST | JACOBIAN_ENTRY_REACT_CONST, seen = e->c[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2] == 2;
+        position->structure = ((position->structure | entry->flags) & ~constant)
+            | (entry->flags & constant & (seen ? position->structure : constant));
+        e->c[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2] = 2;
         if (entry->react_ptr_off != UINT32_MAX)
             *(double **)((unsigned char *)e->instance + entry->react_ptr_off) = e->jacobian_c + slot;
     }
@@ -201,18 +219,20 @@ static int32_t find_parameter(cs_osdi_evaluator *e, cs_osdi_string_view name, ui
     if (found == UINT32_MAX) return issue(e, error, CS_OSDI_PARAMETER_NOT_FOUND, "parameter", "Parameter name or alias was not found");
     *out = found; return 0;
 }
+static uint64_t value_size(uint32_t type) {
+    return type == PARA_TY_REAL ? sizeof(double) : (type == PARA_TY_INT ? sizeof(int32_t) : sizeof(char *));
+}
+/* Returns the checked address of all elements of a parameter in the storage of its scope. */
 static int32_t access_value(cs_osdi_evaluator *e, uint32_t id, uint32_t scope, int write,
                              void **out, cs_osdi_error *error) {
     const OsdiDescriptor *d = e->descriptor;
     if (id >= d->num_params || scope > 1)
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter", "Parameter index or scope is invalid");
     const OsdiParamOpvar *p = d->param_opvar + id;
-    if (p->len) return issue(e, error, CS_OSDI_UNSUPPORTED_FEATURE, "parameter.array", "Array parameter access is unsupported in this profile");
     if (scope == 1 && p->flags >> 30 != 1)
         return issue(e, error, CS_OSDI_PARAMETER_SCOPE_MISMATCH, "parameter.scope", "Only instance parameters have an instance override");
     uint32_t type = p->flags & PARA_TY_MASK;
-    uint64_t size = type == PARA_TY_REAL ? sizeof(double) : (type == PARA_TY_INT ? sizeof(int32_t) : sizeof(char *));
-    uint64_t alignment = type == PARA_TY_REAL ? _Alignof(double) : (type == PARA_TY_INT ? _Alignof(int32_t) : _Alignof(char *));
+    uint64_t alignment = value_size(type), size = alignment * (p->len ? p->len : 1);
     void *base = scope ? e->instance : e->model;
     uint64_t bytes = scope ? d->instance_size : d->model_size;
     void *pointer = d->access(e->instance, e->model, id,
@@ -231,21 +251,28 @@ static int32_t assignments(cs_osdi_evaluator *e, const cs_osdi_prepare_options *
         uint32_t id;
         int32_t status = find_parameter(e, a->name, &id, error); if (status) return status;
         if (a->scope > 1) return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter.scope", "Unknown assignment scope");
-        if (a->value.value_type != (d->param_opvar[id].flags & PARA_TY_MASK))
-            return issue(e, error, CS_OSDI_PARAMETER_TYPE_MISMATCH, "parameter.type", "Assignment type disagrees with native metadata");
+        if (!a->values) return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter.value", "Assignment has no value");
+        if (a->element_count != d->param_opvar[id].len)
+            return issue(e, error, CS_OSDI_PARAMETER_TYPE_MISMATCH, "parameter.length", "Assignment length disagrees with native metadata");
+        uint32_t type = d->param_opvar[id].flags & PARA_TY_MASK, elements = a->element_count ? a->element_count : 1;
+        /* Every element is checked before the first write. */
+        for (uint32_t k = 0; k < elements; ++k) {
+            if (a->values[k].value_type != type)
+                return issue(e, error, CS_OSDI_PARAMETER_TYPE_MISMATCH, "parameter.type", "Assignment type disagrees with native metadata");
+            if (type == PARA_TY_REAL && !isfinite(a->values[k].real_value))
+                return issue(e, error, CS_OSDI_NONFINITE_INPUT, "parameter.real", "Real parameter must be finite");
+        }
         uint64_t key = (uint64_t)id * 2 + a->scope;
         if (seen[key]) return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter.duplicate", "Parameter was assigned twice in one scope");
         seen[key] = 1;
         void *destination;
         status = access_value(e, id, a->scope, 1, &destination, error); if (status) return status;
-        switch (a->value.value_type) {
-        case PARA_TY_REAL:
-            if (!isfinite(a->value.real_value)) return issue(e, error, CS_OSDI_NONFINITE_INPUT, "parameter.real", "Real parameter must be finite");
-            *(double *)destination = a->value.real_value; break;
-        case PARA_TY_INT: *(int32_t *)destination = a->value.integer_value; break;
+        for (uint32_t k = 0; k < elements; ++k) switch (type) {
+        case PARA_TY_REAL: ((double *)destination)[k] = a->values[k].real_value; break;
+        case PARA_TY_INT: ((int32_t *)destination)[k] = a->values[k].integer_value; break;
         case PARA_TY_STR: {
-            char *copy = copy_string(e, a->value.string_value, error); if (!copy) return e->failure_code;
-            *(char **)destination = copy; break;
+            char *copy = copy_string(e, a->values[k].string_value, error); if (!copy) return e->failure_code;
+            ((char **)destination)[k] = copy; break;
         }
         default: return issue(e, error, CS_OSDI_PARAMETER_TYPE_MISMATCH, "parameter.type", "Unknown assignment type");
         }
@@ -307,12 +334,14 @@ int32_t cs_osdi_prepare(cs_osdi_library *library, uint32_t descriptor,
         return issue(NULL, error, CS_OSDI_INVALID_ARGUMENT, "options", "Preparation bounds, temperature or input arrays are invalid");
     if (options->limits.maximum_workspace_bytes < sizeof(cs_osdi_evaluator))
         return issue(NULL, error, CS_OSDI_RESOURCE_LIMIT, "workspace", "Workspace budget cannot hold the evaluator owner");
-    if (d->absdelay_count) return issue(NULL, error, CS_OSDI_UNSUPPORTED_FEATURE, "absdelay", "Point evaluation does not provide delay history");
+    if (d->absdelay_count && !options->supplies_delay_history)
+        return issue(NULL, error, CS_OSDI_DELAY_HISTORY_REQUIRED, "absdelay", "The model has delays, and the caller did not declare that it supplies their history");
     if (options->parameter_count > options->limits.maximum_workspace_bytes / sizeof(cs_osdi_parameter_assignment)
         || options->simulation_parameter_count > options->limits.maximum_workspace_bytes / sizeof(cs_osdi_simulation_parameter))
         return issue(NULL, error, CS_OSDI_RESOURCE_LIMIT, "options", "Input counts exceed bounded preparation capacity");
     cs_osdi_evaluator *e = calloc(1, sizeof(*e));
     if (!e) return issue(NULL, error, CS_OSDI_ALLOCATION_FAILED, "workspace", "Evaluator allocation failed");
+    e->limiting_available = cs_osdi_limiting_available(library);
     e->descriptor = d; e->descriptor_index = descriptor; e->limits = options->limits; e->workspace_bytes = sizeof(*e);
 #define ALLOC(field, count, type) do { e->field = allocate(e, (count), sizeof(type), error); if ((count) && !e->field) { status = e->failure_code; goto failed; } } while (0)
     ALLOC(model, d->model_size ? d->model_size : 1, unsigned char);
@@ -322,7 +351,10 @@ int32_t cs_osdi_prepare(cs_osdi_library *library, uint32_t descriptor,
     ALLOC(solve, (uint64_t)d->num_nodes + 1, double);
     ALLOC(previous_state, d->num_states, double); ALLOC(next_state, d->num_states, double);
     ALLOC(noise_densities, d->num_noise_src, double);
+    ALLOC(noise_powers, d->num_noise_src, double); ALLOC(noise_exponents, d->num_noise_src, double);
     ALLOC(f, d->num_nodes, double); ALLOC(q, d->num_nodes, double);
+    ALLOC(limit_f, d->num_nodes, double); ALLOC(limit_q, d->num_nodes, double);
+    ALLOC(delays, d->absdelay_count, cs_osdi_delay_value);
     uint64_t matrix_count = (uint64_t)d->num_nodes * d->num_nodes;
     ALLOC(g, matrix_count, double); ALLOC(c, matrix_count, double);
     ALLOC(jacobian, d->num_jacobian_entries, cs_osdi_jacobian_position);
@@ -349,10 +381,24 @@ int32_t cs_osdi_evaluator_info(const cs_osdi_evaluator *e, cs_osdi_evaluator_inf
     if (error) memset(error, 0, sizeof(*error));
     *out = (cs_osdi_evaluator_info_record){e->descriptor->num_nodes, e->active_count,
         e->descriptor->num_states, e->map, e->diagnostic_count, e->diagnostics,
-        e->jacobian_count, e->jacobian};
+        e->jacobian_count, e->jacobian, e->setup_flags};
     return 0;
 }
-int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, uint32_t scope,
+/* Copies one element; strings stay borrowed from the model. */
+static int32_t read_value(cs_osdi_evaluator *e, uint32_t type, const void *elements, uint32_t element,
+                          cs_osdi_value *out, cs_osdi_error *error) {
+    out->value_type = type;
+    if (type == PARA_TY_REAL) out->real_value = ((const double *)elements)[element];
+    else if (type == PARA_TY_INT) out->integer_value = ((const int32_t *)elements)[element];
+    else {
+        const char *value = ((char *const *)elements)[element];
+        const char *end = value ? memchr(value, 0, (size_t)(e->limits.maximum_string_bytes < SIZE_MAX ? e->limits.maximum_string_bytes : SIZE_MAX)) : NULL;
+        if (!end) return issue(e, error, CS_OSDI_RESOURCE_LIMIT, "parameter.string", "String is absent or not terminated within its budget");
+        out->string_value = (cs_osdi_string_view){value, (uint64_t)(end - value)};
+    }
+    return 0;
+}
+int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, uint32_t scope, uint32_t element,
                                    cs_osdi_value *out, uint32_t *model_given, uint32_t *instance_given, cs_osdi_error *error) {
     if (!e || !out || !model_given || !instance_given)
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter", "Evaluator and value/given outputs are required");
@@ -360,23 +406,49 @@ int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, ui
     memset(out, 0, sizeof(*out));
     void *pointer;
     int32_t status = access_value(e, parameter, scope, 0, &pointer, error); if (status) return status;
-    out->value_type = e->descriptor->param_opvar[parameter].flags & PARA_TY_MASK;
-    if (out->value_type == PARA_TY_REAL) out->real_value = *(double *)pointer;
-    else if (out->value_type == PARA_TY_INT) out->integer_value = *(int32_t *)pointer;
-    else {
-        const char *value = *(char **)pointer;
-        const char *end = value ? memchr(value, 0, (size_t)(e->limits.maximum_string_bytes < SIZE_MAX ? e->limits.maximum_string_bytes : SIZE_MAX)) : NULL;
-        if (!end) return issue(e, error, CS_OSDI_RESOURCE_LIMIT, "parameter.string", "Resolved string is not terminated within its budget");
-        out->string_value = (cs_osdi_string_view){value, (uint64_t)(end - value)};
-    }
+    const OsdiParamOpvar *p = e->descriptor->param_opvar + parameter;
+    if (element >= (p->len ? p->len : 1)) return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter.element", "Array element is out of range");
+    status = read_value(e, p->flags & PARA_TY_MASK, pointer, element, out, error); if (status) return status;
     *model_given = e->descriptor->given_flag_model(e->model, parameter);
     *instance_given = e->descriptor->given_flag_instance(e->instance, parameter);
     return 0;
 }
-int32_t cs_osdi_evaluate(cs_osdi_evaluator *e, const double *active, uint64_t active_count,
-                         const double *previous, uint64_t state_count, cs_osdi_result_view *out, cs_osdi_error *error) {
-    const cs_osdi_evaluation_context context = {0, 0, 0, 0};
-    return cs_osdi_evaluate_context(e, &context, active, active_count, previous, state_count, out, error);
+int32_t cs_osdi_evaluator_operating_point(cs_osdi_evaluator *e, uint32_t variable, uint32_t element,
+                                         cs_osdi_value *out, cs_osdi_error *error) {
+    if (!e || !out || variable >= e->descriptor->num_opvars)
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "operating_point", "Operating-point index or output is invalid");
+    if (error) memset(error, 0, sizeof(*error));
+    memset(out, 0, sizeof(*out));
+    if (!e->operating_point_ready)
+        return issue(e, error, CS_OSDI_NOT_REQUESTED, "operating_point", "The latest evaluation did not calculate the operating point");
+    const OsdiDescriptor *d = e->descriptor;
+    const OsdiParamOpvar *p = d->param_opvar + d->num_params + variable;
+    uint32_t type = p->flags & PARA_TY_MASK;
+    uint64_t alignment = value_size(type), size = alignment * (p->len ? p->len : 1);
+    if (element >= (p->len ? p->len : 1)) return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "operating_point", "Array element is out of range");
+    const void *pointer = d->access(e->instance, e->model, d->num_params + variable, ACCESS_FLAG_READ | ACCESS_FLAG_INSTANCE);
+    uintptr_t address = (uintptr_t)pointer, start = (uintptr_t)e->instance;
+    if (!pointer || address < start || address - start > d->instance_size || size > d->instance_size - (address - start) || address % alignment)
+        return issue(e, error, CS_OSDI_MALFORMED_DESCRIPTOR, "operating_point", "Native access returned an invalid storage span");
+    return read_value(e, type, pointer, element, out, error);
+}
+int32_t cs_osdi_evaluator_noise_parameters(cs_osdi_evaluator *e, uint32_t source, double *power, double *exponent, cs_osdi_error *error) {
+    if (!e || !power || !exponent || source >= e->descriptor->num_noise_src)
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "noise_parameters", "Noise source index or output is invalid");
+    if (error) memset(error, 0, sizeof(*error));
+    const OsdiDescriptor *d = e->descriptor;
+    if (!e->noise_ready)
+        return issue(e, error, CS_OSDI_NOT_REQUESTED, "noise_parameters", "The latest evaluation was not a noise evaluation");
+    if (d->noise_source_type[source] == NOISE_TYPE_TABLE)
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "noise_parameters", "A table source has no power and exponent");
+    if (!e->noise_parameters_ready) {
+        d->load_noise_params(e->instance, e->model, e->noise_powers, e->noise_exponents);
+        e->noise_parameters_ready = 1;
+    }
+    if (!isfinite(e->noise_powers[source]) || !isfinite(e->noise_exponents[source]))
+        return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "noise_parameters", "Native noise power or exponent is nonfinite");
+    *power = fabs(e->noise_powers[source]); *exponent = e->noise_exponents[source];
+    return 0;
 }
 int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
                                  const double *active, uint64_t active_count,
@@ -384,6 +456,7 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
                                  cs_osdi_result_view *out, cs_osdi_error *error) {
     if (out) memset(out, 0, sizeof(*out));
     if (error) memset(error, 0, sizeof(*error));
+    if (e) { e->operating_point_ready = 0; e->noise_ready = 0; e->noise_parameters_ready = 0; }
     if (!e || !out || active_count != e->active_count || state_count != e->descriptor->num_states
         || (active_count && !active) || (state_count && !previous))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "inputs", "Active unknown and previous-state counts must match the prepared layout");
@@ -392,6 +465,11 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         || (context->mode == 4 ? (!isfinite(context->noise_frequency_hz) || context->noise_frequency_hz <= 0)
                                : context->noise_frequency_hz != 0))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid analysis mode, absolute time, noise frequency or Jacobian layout");
+    if (context->limiting > 2 || context->operating_point > 1 || context->nodeset > 1
+        || (context->nodeset && context->mode != 0 && context->mode != 3))
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid limiting, operating-point or nodeset request");
+    if (context->limiting && !e->limiting_available)
+        return issue(e, error, CS_OSDI_LIMIT_FUNCTION_UNAVAILABLE, "limiting", "The library was loaded without the limit functions of its models");
     for (uint64_t i = 0; i < active_count; ++i) if (!isfinite(active[i]))
         return issue(e, error, CS_OSDI_NONFINITE_INPUT, "active_values", "Active unknown values must be finite");
     for (uint64_t i = 0; i < state_count; ++i) if (!isfinite(previous[i]))
@@ -404,7 +482,7 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         memcpy(e->next_state, e->previous_state, (size_t)state_count * sizeof(double));
     }
     const OsdiDescriptor *d = e->descriptor;
-    uint32_t flags = CALC_RESIST_RESIDUAL | CALC_REACT_RESIDUAL | CALC_RESIST_JACOBIAN | CALC_REACT_JACOBIAN | CALC_OP;
+    uint32_t flags = CALC_RESIST_RESIDUAL | CALC_REACT_RESIDUAL | CALC_RESIST_JACOBIAN | CALC_REACT_JACOBIAN;
     switch (context->mode) {
     case 0: flags |= ANALYSIS_DC | ANALYSIS_STATIC; break;
     case 1: flags |= ANALYSIS_AC; break;
@@ -412,6 +490,10 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     case 3: flags |= ANALYSIS_TRAN | ANALYSIS_IC | ANALYSIS_STATIC; break;
     case 4: flags |= ANALYSIS_AC | ANALYSIS_NOISE | CALC_NOISE; break;
     }
+    if (context->operating_point) flags |= CALC_OP;
+    if (context->nodeset) flags |= ANALYSIS_NODESET;
+    if (context->limiting) flags |= ENABLE_LIM | CALC_RESIST_LIM_RHS | CALC_REACT_LIM_RHS;
+    if (context->limiting == 1) flags |= INIT_LIM;
     double *bound = d->bound_step_offset == UINT32_MAX ? NULL : (double *)((unsigned char *)e->instance + d->bound_step_offset);
     if (bound) *bound = INFINITY;
     OsdiSimInfo info = {e->simulation, context->time_seconds, e->solve, e->previous_state, e->next_state, flags};
@@ -432,6 +514,20 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     }
     for (uint32_t i = 0; i < jacobian_count; ++i) if (!isfinite(e->jacobian_g[i]) || !isfinite(e->jacobian_c[i]))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "jacobian", "Native raw Jacobian is nonfinite");
+    if (context->limiting) for (uint32_t i = 0; i < d->num_nodes; ++i) {
+        const OsdiNode *node = d->nodes + i;
+        e->limit_f[i] = node->resist_limit_rhs_off == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + node->resist_limit_rhs_off);
+        e->limit_q[i] = node->react_limit_rhs_off == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + node->react_limit_rhs_off);
+        if (!isfinite(e->limit_f[i]) || !isfinite(e->limit_q[i])) return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "limiting", "Native limiting correction is nonfinite");
+    }
+    for (uint32_t i = 0; i < d->absdelay_count; ++i) {
+        const OsdiAbsDelayInfo *delay = d->absdelay_info + i;
+        cs_osdi_delay_value value = {*(double *)((unsigned char *)e->instance + delay->delay_offset),
+            delay->max_delay_offset == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + delay->max_delay_offset)};
+        if (!isfinite(value.delay) || value.delay < 0 || !isfinite(value.maximum) || value.maximum < 0)
+            return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "delay", "Native delay must be finite and not negative");
+        e->delays[i] = value;
+    }
     int matrices = context->jacobian_layout == 0;
     /* Positions outside the prepared entries stay zero from preparation. */
     if (matrices) for (uint32_t i = 0; i < jacobian_count; ++i) {
@@ -454,11 +550,15 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
             e->noise_densities[i] = fabs(e->noise_densities[i]);
         }
     }
+    e->operating_point_ready = context->operating_point != 0;
+    e->noise_ready = context->mode == 4;
     *out = (cs_osdi_result_view){.node_count=d->num_nodes, .active_unknown_count=e->active_count,
         .state_count=d->num_states, .f=e->f, .q=e->q, .g=matrices ? e->g : NULL, .c=matrices ? e->c : NULL, .next_state=e->next_state,
         .noise_count=noise_count, .noise_densities=noise_count ? e->noise_densities : NULL,
         .has_maximum_timestep=bound && isfinite(*bound), .maximum_timestep=bound && isfinite(*bound) ? *bound : 0,
         .model_flags=e->model_flags, .diagnostic_count=e->diagnostic_count, .diagnostics=e->diagnostics,
+        .limit_f=context->limiting ? e->limit_f : NULL, .limit_q=context->limiting ? e->limit_q : NULL,
+        .delay_count=d->absdelay_count, .delays=e->delays,
         .jacobian_count=jacobian_count, .jacobian_g=e->jacobian_g, .jacobian_c=e->jacobian_c};
     return 0;
 }
@@ -505,5 +605,24 @@ int32_t cs_osdi_noise_source_info(const cs_osdi_library *library, uint32_t descr
     if (error) memset(error, 0, sizeof(*error));
     const OsdiNoiseSource *n = d->noise_sources + source;
     *out = (cs_osdi_noise_source_info_record){view(n->name), d->noise_source_type[source], n->nodes.node_1, n->nodes.node_2};
+    return 0;
+}
+int32_t cs_osdi_input_info(const cs_osdi_library *library, uint32_t descriptor, uint32_t input,
+                           cs_osdi_node_pair *out, cs_osdi_error *error) {
+    const OsdiDescriptor *d;
+    int32_t status = cs_osdi_borrow_descriptor(library, descriptor, &d, error); if (status) return status;
+    if (!out || input >= d->num_inputs) return issue(NULL, error, CS_OSDI_INVALID_ARGUMENT, "inputs", "Input index or output is invalid");
+    if (error) memset(error, 0, sizeof(*error));
+    *out = (cs_osdi_node_pair){d->inputs[input].node_1, d->inputs[input].node_2};
+    return 0;
+}
+int32_t cs_osdi_delay_info_at(const cs_osdi_library *library, uint32_t descriptor, uint32_t delay,
+                              cs_osdi_delay_info *out, cs_osdi_error *error) {
+    const OsdiDescriptor *d;
+    int32_t status = cs_osdi_borrow_descriptor(library, descriptor, &d, error); if (status) return status;
+    if (!out || delay >= d->absdelay_count) return issue(NULL, error, CS_OSDI_INVALID_ARGUMENT, "absdelay", "Delay index or output is invalid");
+    if (error) memset(error, 0, sizeof(*error));
+    const OsdiAbsDelayInfo *info = d->absdelay_info + delay;
+    *out = (cs_osdi_delay_info){{info->input_node_1, info->input_node_2}, info->output_node, info->max_delay_offset != UINT32_MAX};
     return 0;
 }
