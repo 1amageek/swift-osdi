@@ -17,25 +17,25 @@ the context overload selects the explicit S4 phase below. Limiting remains disab
 
 | Design | Relationship | Contract Used | Summary | Cautions |
 |---|---|---|---|---|
-| [LibraryLoading](../LibraryLoading/DESIGN.md) | depends on | Exclusive evaluation lease and internal handle borrow | Image lifetime | C callbacks run outside Mutex |
+| [LibraryLoading](../LibraryLoading/DESIGN.md) | depends on | Image lease and internal handle borrow | Image lifetime | C callbacks run outside Mutex |
 | [COSDI](../../COSDI/DESIGN.md) | depends on | Atomic prepare, evaluate, metadata, destroy | Native stable buffers | No escaped Swift Array pointer |
 | [ModelEvaluation](../../OSDIContracts/ModelEvaluation/DESIGN.md) | depends on | Immutable options, limits, topology and parameters | Portable facts | No native pointer authority |
 
 ## Architecture
 
 ```text
-library Mutex: admit exclusive evaluation lease
+library Mutex: admit image lease
  -> lock-free C prepare with lexical input buffers
  -> immutable facts + noncopyable Sendable prepared model
  -> mutating evaluate: short pointer read under Mutex
  -> lock-free C eval -> synchronous nonescaping borrowed view
- -> C destroy -> release evaluation lease -> library can close
+ -> C destroy -> release image lease -> library can close after its last lease
 ```
 
 ## Contracts and Invariants
 
-A shared image admits one prepared evaluation session; ordinary S1 storage leases
-may coexist. Preparation acquires the lease before any callback. Its strong owner
+A shared image admits any number of prepared models. Each model owns separate
+native storage, so different models can be evaluated at the same time. Preparation acquires the lease before any callback. Its strong owner
 keeps all library pointers alive. Preparation failure destroys unpublished native
 session buffers before releasing the lease. Initializers transfer the fresh native
 pointer using `sending`; no unchecked Sendable conformance is used.
@@ -54,7 +54,9 @@ whose exclusive owner remains alive throughout the consumer callback. This uses
 ordinary Swift value return and does not add manual temporary allocation or extend
 an unsafe pointer lifetime.
 
-Output F/Q have raw descriptor node count N; G/C have N*N row-major entries. Inputs
+Output F/Q have raw descriptor node count N; G/C have N*N row-major entries.
+`jacobianEntries` lists the positions that can be nonzero, and each view has their
+values. The `entries` layout omits the G/C matrices. Inputs
 have active unknown count M, including internal variables. Raw nodes retain their
 units, nature and raw-to-active/ground mapping. State input and next-state output
 have the advertised state count. Unknown/terminal vectors are not conflated.
@@ -63,7 +65,7 @@ have the advertised state count. Unknown/terminal vectors are not conflated.
 
 | State | Owner / isolation | Release |
 |---|---|---|
-| Shared image and session admission | Library owner Mutex | Session lease destruction |
+| Shared image and lease count | Library owner Mutex | Last lease destruction, then close |
 | Native session pointer | Prepared model Mutex | Explicit idempotent close or deinit |
 | Native model/instance/solve/results/state | COSDI exclusive session | Destroy before lease |
 | Immutable facts | Sendable copied values | Ordinary value lifetime |

@@ -25,6 +25,10 @@ struct cs_osdi_evaluator {
     double *q;
     double *g;
     double *c;
+    uint32_t jacobian_count;
+    cs_osdi_jacobian_position *jacobian;
+    double *jacobian_g;
+    double *jacobian_c;
     OsdiSimParas simulation;
     cs_osdi_diagnostic *diagnostics;
     char *diagnostic_bytes;
@@ -155,14 +159,26 @@ static int32_t bind_topology(cs_osdi_evaluator *e, cs_osdi_error *error) {
         e->map[i] = root == n ? UINT32_MAX : e->map[root];
         mapping[i] = e->map[i] == UINT32_MAX ? 0 : e->map[i] + 1;
     }
+    /* Entries can repeat a position. Number each used position once in row-major order;
+     * the still unused matrix buffers hold the marks and the numbers. */
+    for (uint32_t i = 0; i < d->num_jacobian_entries; ++i)
+        e->c[(uint64_t)d->jacobian_entries[i].nodes.node_1 * n + d->jacobian_entries[i].nodes.node_2] = 1;
+    for (uint32_t row = 0; row < n; ++row) for (uint32_t column = 0; column < n; ++column) {
+        uint64_t position = (uint64_t)row * n + column;
+        if (e->c[position] == 0) continue;
+        e->g[position] = e->jacobian_count;
+        e->jacobian[e->jacobian_count++] = (cs_osdi_jacobian_position){row, column};
+    }
     double **resistive = (double **)((unsigned char *)e->instance + d->jacobian_ptr_resist_offset);
     for (uint32_t i = 0; i < d->num_jacobian_entries; ++i) {
         const OsdiJacobianEntry *entry = d->jacobian_entries + i;
-        uint64_t position = (uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2;
-        resistive[i] = e->g + position;
+        uint32_t slot = (uint32_t)e->g[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2];
+        resistive[i] = e->jacobian_g + slot;
         if (entry->react_ptr_off != UINT32_MAX)
-            *(double **)((unsigned char *)e->instance + entry->react_ptr_off) = e->c + position;
+            *(double **)((unsigned char *)e->instance + entry->react_ptr_off) = e->jacobian_c + slot;
     }
+    uint64_t matrix_count = (uint64_t)n * n;
+    if (matrix_count) { memset(e->g, 0, (size_t)matrix_count * sizeof(double)); memset(e->c, 0, (size_t)matrix_count * sizeof(double)); }
     uint32_t *indices = (uint32_t *)((unsigned char *)e->instance + d->state_idx_off);
     for (uint32_t i = 0; i < d->num_states; ++i) indices[i] = i;
     (void)error;
@@ -309,6 +325,8 @@ int32_t cs_osdi_prepare(cs_osdi_library *library, uint32_t descriptor,
     ALLOC(f, d->num_nodes, double); ALLOC(q, d->num_nodes, double);
     uint64_t matrix_count = (uint64_t)d->num_nodes * d->num_nodes;
     ALLOC(g, matrix_count, double); ALLOC(c, matrix_count, double);
+    ALLOC(jacobian, d->num_jacobian_entries, cs_osdi_jacobian_position);
+    ALLOC(jacobian_g, d->num_jacobian_entries, double); ALLOC(jacobian_c, d->num_jacobian_entries, double);
     ALLOC(diagnostics, e->limits.maximum_diagnostic_count, cs_osdi_diagnostic);
     ALLOC(diagnostic_bytes, e->limits.maximum_diagnostic_bytes, char);
 #undef ALLOC
@@ -330,7 +348,8 @@ int32_t cs_osdi_evaluator_info(const cs_osdi_evaluator *e, cs_osdi_evaluator_inf
     if (!e || !out) return issue(NULL, error, CS_OSDI_INVALID_ARGUMENT, "evaluator", "Evaluator and info output are required");
     if (error) memset(error, 0, sizeof(*error));
     *out = (cs_osdi_evaluator_info_record){e->descriptor->num_nodes, e->active_count,
-        e->descriptor->num_states, e->map, e->diagnostic_count, e->diagnostics};
+        e->descriptor->num_states, e->map, e->diagnostic_count, e->diagnostics,
+        e->jacobian_count, e->jacobian};
     return 0;
 }
 int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, uint32_t scope,
@@ -356,7 +375,7 @@ int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, ui
 }
 int32_t cs_osdi_evaluate(cs_osdi_evaluator *e, const double *active, uint64_t active_count,
                          const double *previous, uint64_t state_count, cs_osdi_result_view *out, cs_osdi_error *error) {
-    const cs_osdi_evaluation_context context = {0, 0, 0};
+    const cs_osdi_evaluation_context context = {0, 0, 0, 0};
     return cs_osdi_evaluate_context(e, &context, active, active_count, previous, state_count, out, error);
 }
 int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
@@ -368,11 +387,11 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     if (!e || !out || active_count != e->active_count || state_count != e->descriptor->num_states
         || (active_count && !active) || (state_count && !previous))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "inputs", "Active unknown and previous-state counts must match the prepared layout");
-    if (!context || context->mode > 4 || !isfinite(context->time_seconds) || context->time_seconds < 0
+    if (!context || context->mode > 4 || context->jacobian_layout > 1 || !isfinite(context->time_seconds) || context->time_seconds < 0
         || (context->mode != 2 && context->time_seconds != 0)
         || (context->mode == 4 ? (!isfinite(context->noise_frequency_hz) || context->noise_frequency_hz <= 0)
                                : context->noise_frequency_hz != 0))
-        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid analysis mode, absolute time or noise frequency");
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid analysis mode, absolute time, noise frequency or Jacobian layout");
     for (uint64_t i = 0; i < active_count; ++i) if (!isfinite(active[i]))
         return issue(e, error, CS_OSDI_NONFINITE_INPUT, "active_values", "Active unknown values must be finite");
     for (uint64_t i = 0; i < state_count; ++i) if (!isfinite(previous[i]))
@@ -398,8 +417,11 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     OsdiSimInfo info = {e->simulation, context->time_seconds, e->solve, e->previous_state, e->next_state, flags};
     e->model_flags = d->eval(e, e->instance, e->model, &info);
     int32_t status = check_callback(e, error, 0); if (status) return status;
-    uint64_t matrix_count = (uint64_t)d->num_nodes * d->num_nodes;
-    if (matrix_count) { memset(e->g, 0, (size_t)matrix_count * sizeof(double)); memset(e->c, 0, (size_t)matrix_count * sizeof(double)); }
+    uint32_t jacobian_count = e->jacobian_count;
+    if (jacobian_count) {
+        memset(e->jacobian_g, 0, (size_t)jacobian_count * sizeof(double));
+        memset(e->jacobian_c, 0, (size_t)jacobian_count * sizeof(double));
+    }
     d->load_jacobian_resist(e->instance, e->model);
     d->load_jacobian_react(e->instance, e->model, 1);
     for (uint32_t i = 0; i < d->num_nodes; ++i) {
@@ -408,8 +430,14 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         e->q[i] = node->react_residual_off == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + node->react_residual_off);
         if (!isfinite(e->f[i]) || !isfinite(e->q[i])) return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "residual", "Native residual or charge is nonfinite");
     }
-    for (uint64_t i = 0; i < matrix_count; ++i) if (!isfinite(e->g[i]) || !isfinite(e->c[i]))
+    for (uint32_t i = 0; i < jacobian_count; ++i) if (!isfinite(e->jacobian_g[i]) || !isfinite(e->jacobian_c[i]))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "jacobian", "Native raw Jacobian is nonfinite");
+    int matrices = context->jacobian_layout == 0;
+    /* Positions outside the prepared entries stay zero from preparation. */
+    if (matrices) for (uint32_t i = 0; i < jacobian_count; ++i) {
+        uint64_t position = (uint64_t)e->jacobian[i].equation_node * d->num_nodes + e->jacobian[i].unknown_node;
+        e->g[position] = e->jacobian_g[i]; e->c[position] = e->jacobian_c[i];
+    }
     for (uint64_t i = 0; i < state_count; ++i) if (!isfinite(e->next_state[i]))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "next_state", "Native next state is nonfinite");
     if (bound && (isnan(*bound) || *bound <= 0))
@@ -427,10 +455,11 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         }
     }
     *out = (cs_osdi_result_view){.node_count=d->num_nodes, .active_unknown_count=e->active_count,
-        .state_count=d->num_states, .f=e->f, .q=e->q, .g=e->g, .c=e->c, .next_state=e->next_state,
+        .state_count=d->num_states, .f=e->f, .q=e->q, .g=matrices ? e->g : NULL, .c=matrices ? e->c : NULL, .next_state=e->next_state,
         .noise_count=noise_count, .noise_densities=noise_count ? e->noise_densities : NULL,
         .has_maximum_timestep=bound && isfinite(*bound), .maximum_timestep=bound && isfinite(*bound) ? *bound : 0,
-        .model_flags=e->model_flags, .diagnostic_count=e->diagnostic_count, .diagnostics=e->diagnostics};
+        .model_flags=e->model_flags, .diagnostic_count=e->diagnostic_count, .diagnostics=e->diagnostics,
+        .jacobian_count=jacobian_count, .jacobian_g=e->jacobian_g, .jacobian_c=e->jacobian_c};
     return 0;
 }
 int32_t cs_osdi_node_info(const cs_osdi_library *library, uint32_t descriptor, uint32_t node,

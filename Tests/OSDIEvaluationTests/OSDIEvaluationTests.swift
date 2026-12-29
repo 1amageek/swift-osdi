@@ -149,17 +149,12 @@ struct OSDIEvaluationTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OSDI_MODEL_QUALIFICATION"] == "1", "Requires explicit OSDI_MODEL_QUALIFICATION=1 and exact external compiler/model inputs"))
-    func wrongDimensionsNonfiniteUnknownsClosedModelAndExclusivePreparationFail() async throws {
+    func wrongDimensionsNonfiniteUnknownsAndClosedModelsFail() async throws {
         let fixtures = try await EvaluationFixtureCache.shared.fixtures()
         let point = try fixtures.point("rc-linear")
         let library = try await EvaluationArtifact(point.library).load()
         let options = try point.input.options()
         var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
-        do {
-            var second = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
-            second.close()
-            Issue.record("A second mutable native model prepared on the same image")
-        } catch { guard case .libraryInUse = error else { throw error } }
         do {
             try library.close()
             Issue.record("A prepared native model did not retain the image")
@@ -210,7 +205,7 @@ struct OSDIEvaluationTests {
         // The parent task owns the model throughout every child admission attempt.
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for _ in 0..<8 {
-                group.addTask { Self.refusalWhilePrepared(library, options) }
+                group.addTask { Self.problemWhilePrepared(library, options) }
             }
             var failures: [String] = []
             for await failure in group { if let failure { failures.append(failure) } }
@@ -221,7 +216,7 @@ struct OSDIEvaluationTests {
         let callbackFailure = try OSDINativeModelEvaluator().evaluate(model: &model,
             unknowns: point.reference.localUnknowns.span, previousState: previous.span) { view in
                 #expect(view.f.count == 2)
-                return Self.refusalWhilePrepared(library, options)
+                return Self.problemWhilePrepared(library, options)
             }
         #expect(callbackFailure == nil, "\(callbackFailure ?? "")")
         model.close()
@@ -229,6 +224,63 @@ struct OSDIEvaluationTests {
             descriptorIndex: 0, options: options)
         second.close()
         try library.close()
+    }
+
+    @Test
+    func modelsOfOneImageKeepIndependentStateDuringConcurrentEvaluation() async throws {
+        let fixtures = try await ProtocolFixtureCache.shared.fixtures()
+        // This fixture also calls the logger of the shared image during every evaluation.
+        let library = try await EvaluationArtifact(protocolPath("diagnostics", fixtures)).load()
+        let options = try protocolOptions()
+        let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
+            for index in 1...8 {
+                group.addTask {
+                    do {
+                        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+                        var state = [Double(index), 7]
+                        for step in 1...500 {
+                            let input = [Double(index)]
+                            let output = try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: input.span,
+                                previousState: state.span) { ($0.f[0], $0.nextState[0], $0.diagnosticCount) }
+                            guard output == (Double(index * (step + 1)), Double(index * (step + 1)), 2) else {
+                                return "Model \(index) returned \(output) at step \(step)"
+                            }
+                            state[0] = output.1
+                        }
+                        model.close()
+                        return nil
+                    } catch { return "\(error)" }
+                }
+            }
+            var failures: [String] = []
+            for await failure in group { if let failure { failures.append(failure) } }
+            return failures
+        }
+        #expect(failures.isEmpty, "\(failures)")
+        try library.close()
+    }
+
+    @Test
+    func entriesLayoutOmitsTheMatricesAndKeepsAllOtherOutputs() async throws {
+        let fixtures = try await ProtocolFixtureCache.shared.fixtures()
+        let library = try await EvaluationArtifact(protocolPath("state", fixtures)).load()
+        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
+        #expect(model.jacobianEntries == [try OSDIJacobianEntry(equationNodeIndex: 0, unknownNodeIndex: 0)])
+        let inputs = [3.0], previous = [2.0, 7.0]
+        for _ in 0..<2 {
+            // The helper compares this layout with the matrices.
+            let matrices = try evaluate(&model, inputs, previous)
+            #expect(matrices.g == [1] && matrices.c == [0])
+            let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, jacobianLayout: .entries)
+            let entries = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
+                unknowns: inputs.span, previousState: previous.span) { view in
+                #expect(view.g.isEmpty && view.c.isEmpty)
+                #expect(view.nextState[0] == 5 && view.nextState[1] == 7)
+                return (view.f[0], view.entryConductances[0], view.entryCapacitances[0])
+            }
+            #expect(entries == (5, 1, 0))
+        }
+        model.close(); try library.close()
     }
 
     @Test
@@ -308,7 +360,7 @@ struct OSDIEvaluationTests {
         }
     }
 
-    private static func refusalWhilePrepared(_ library: OSDILibrary,
+    private static func problemWhilePrepared(_ library: OSDILibrary,
                                              _ options: OSDIPreparationOptions) -> String? {
         guard library.descriptors.count == 1, library.descriptors[0].name == "linear_rc" else {
             return "Concurrent immutable descriptor read changed"
@@ -321,8 +373,7 @@ struct OSDIEvaluationTests {
             var second = try OSDINativeModelPreparer().prepare(library: library,
                 descriptorIndex: 0, options: options)
             second.close()
-            return "Second preparation admitted while the prepared owner was live"
-        } catch { guard case .libraryInUse = error else { return "Unexpected preparation error: \(error)" } }
+        } catch { return "Unexpected preparation error: \(error)" }
         return nil
     }
 
@@ -364,7 +415,23 @@ struct OSDIEvaluationTests {
                           _ previous: [Double]) throws -> Snapshot {
         let result = try OSDINativeModelEvaluator().evaluate(model: &model,
             unknowns: values.span, previousState: previous.span) { Snapshot.capture($0) }
-        return try result.get()
+        let snapshot = try result.get()
+        // The entries must describe the same matrices, and every other position must be zero.
+        let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, jacobianLayout: .entries)
+        let positions = model.jacobianEntries, count = model.topology.nodes.count
+        let (g, c) = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
+            unknowns: values.span, previousState: previous.span) { view in
+            var g = Array(repeating: 0.0, count: count * count), c = g
+            for (index, position) in positions.enumerated() {
+                let target = position.equationNodeIndex * count + position.unknownNodeIndex
+                g[target] = view.entryConductances[index]
+                c[target] = view.entryCapacitances[index]
+            }
+            return (g, c)
+        }
+        #expect(g.map(\.bitPattern) == snapshot.g.map(\.bitPattern))
+        #expect(c.map(\.bitPattern) == snapshot.c.map(\.bitPattern))
+        return snapshot
     }
 
     private func compare(_ actual: [Double], _ expected: [Double], _ field: String) {

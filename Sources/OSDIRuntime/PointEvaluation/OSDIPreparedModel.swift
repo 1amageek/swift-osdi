@@ -13,20 +13,22 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
     internal let precisionPreparation: OSDIPreparationOptions
     internal let precisionModelReference: ArtifactReference
     public let topology: OSDIPreparedTopology
+    /// The positions that can be nonzero, unique and in ascending row-major order.
+    public let jacobianEntries: [OSDIJacobianEntry]
     public let noiseSources: [OSDINoiseSourceInfo]
     public let parameterMetadata: [OSDIParameterInfo]
     public let resolvedParameters: [OSDIResolvedParameter]
     public let diagnostics: [OSDIDiagnostic]
 
     internal init(handle: sending OpaquePointer, lease: consuming OSDIStorageLease,
-                  topology: OSDIPreparedTopology, noiseSources: [OSDINoiseSourceInfo], parameterMetadata: [OSDIParameterInfo],
+                  topology: OSDIPreparedTopology, jacobianEntries: [OSDIJacobianEntry], noiseSources: [OSDINoiseSourceInfo], parameterMetadata: [OSDIParameterInfo],
                   resolvedParameters: [OSDIResolvedParameter], diagnostics: [OSDIDiagnostic],
                   limits: OSDIEvaluationLimits, preparation: OSDIPreparationOptions, modelReference: ArtifactReference) {
         precisionPreparation = preparation; precisionModelReference = modelReference
         state = Mutex(State(handle: handle))
         descriptorIndex = UInt32(lease.descriptor.index)
         self.lease = consume lease
-        self.topology = topology; self.noiseSources = noiseSources; self.parameterMetadata = parameterMetadata
+        self.topology = topology; self.jacobianEntries = jacobianEntries; self.noiseSources = noiseSources; self.parameterMetadata = parameterMetadata
         self.resolvedParameters = resolvedParameters; self.diagnostics = diagnostics; self.limits = limits
     }
 
@@ -48,7 +50,7 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
         guard unknowns.count == topology.activeUnknownCount, previousState.count == topology.stateCount else { throw .invalidRange }
         var error = cs_osdi_error()
         var nativeContext = cs_osdi_evaluation_context(mode: context.mode.rawValue, time_seconds: context.timeSeconds,
-            noise_frequency_hz: context.noiseFrequencyHz ?? 0)
+            noise_frequency_hz: context.noiseFrequencyHz ?? 0, jacobian_layout: context.jacobianLayout.rawValue)
         let (status, result) = unknowns.withUnsafeBufferPointer { values in
             previousState.withUnsafeBufferPointer { previous in
                 var result = cs_osdi_result_view()
@@ -63,10 +65,14 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
                 field: "model_flags", detail: "Native model returned nonzero evaluation flags", modelFlags: result.model_flags))
         }
         let nodes = topology.nodes.count, states = topology.stateCount
-        let (matrixCount, overflow) = nodes.multipliedReportingOverflow(by: nodes)
+        let entries = jacobianEntries.count, hasMatrices = context.jacobianLayout == .matrices
+        let (matrixCount, overflow) = hasMatrices ? nodes.multipliedReportingOverflow(by: nodes) : (0, false)
         guard !overflow, Int(result.node_count) == nodes,
               Int(result.active_unknown_count) == topology.activeUnknownCount, Int(result.state_count) == states,
-              nodes == 0 || (result.f != nil && result.q != nil && result.g != nil && result.c != nil),
+              nodes == 0 || (result.f != nil && result.q != nil),
+              matrixCount == 0 || (result.g != nil && result.c != nil),
+              Int(result.jacobian_count) == entries,
+              entries == 0 || (result.jacobian_g != nil && result.jacobian_c != nil),
               states == 0 || result.next_state != nil,
               result.noise_count == (context.mode == .noise ? noiseSources.count : 0),
               result.noise_count == 0 || result.noise_densities != nil,
@@ -78,9 +84,11 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
         let q = nodes == 0 ? Span<Double>() : Span(_unsafeStart: result.q!, count: nodes)
         let g = matrixCount == 0 ? Span<Double>() : Span(_unsafeStart: result.g!, count: matrixCount)
         let c = matrixCount == 0 ? Span<Double>() : Span(_unsafeStart: result.c!, count: matrixCount)
+        let conductances = entries == 0 ? Span<Double>() : Span(_unsafeStart: result.jacobian_g!, count: entries)
+        let capacitances = entries == 0 ? Span<Double>() : Span(_unsafeStart: result.jacobian_c!, count: entries)
         let next = states == 0 ? Span<Double>() : Span(_unsafeStart: result.next_state!, count: states)
         let noise = result.noise_count == 0 ? Span<Double>() : Span(_unsafeStart: result.noise_densities!, count: Int(result.noise_count))
-        return body(OSDIEvaluationView(f: f, q: q, g: g, c: c, nextState: next, noiseDensities: noise,
+        return body(OSDIEvaluationView(f: f, q: q, g: g, c: c, entryConductances: conductances, entryCapacitances: capacitances, nextState: next, noiseDensities: noise,
             maximumTimestep: result.has_maximum_timestep == 0 ? nil : result.maximum_timestep, modelFlags: result.model_flags,
             diagnosticCount: Int(result.diagnostic_count), nativeDiagnostics: result.diagnostics,
             maximumDiagnosticBytes: limits.maximumDiagnosticBytes))

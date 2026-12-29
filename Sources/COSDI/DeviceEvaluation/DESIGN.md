@@ -9,7 +9,7 @@ It supplies no solver, circuit assembly, integration algorithm or model equation
 ## Responsibilities and Boundaries
 
 Use the admitted library and unchanged upstream descriptor directly. Swift holds
-an exclusive evaluator lease on the materialized native image for the entire C
+a lease on the materialized native image for the entire C
 context lifetime. C never closes that library. Model callbacks run outside Swift
 owner locks, with a stable C logger and the evaluator as their opaque handle.
 
@@ -24,7 +24,7 @@ owner locks, with a stable C logger and the evaluator as their opaque handle.
 ## Architecture
 
 ```text
-admitted library + exclusive Swift lease + explicit options
+admitted library + Swift lease + explicit options
   -> owned parameter/simulation strings and stable zeroed storage
     -> parameter access SET -> setup_model -> setup_instance
       -> checked setup outcomes -> collapse map -> raw Jacobian pointer binding
@@ -62,9 +62,14 @@ index zero is ground and other indices are public dense index plus one. Input
 contains all active unknowns, including internal ones, without inferred values.
 
 F and Q are raw descriptor-node vectors read from validated optional offsets;
-absent ABI residual fields are exactly zero. G and C are raw row-major N-by-N
-matrices populated through stable bound pointers and native Jacobian loaders with
-reactive alpha one. Their storage is zeroed before each additive load. These raw
+absent ABI residual fields are exactly zero. The native Jacobian loaders add
+through stable bound pointers, with reactive alpha one, into one value for each
+position that the descriptor declares. Repeated descriptor entries share the value
+of their position. Preparation publishes the unique positions in ascending
+row-major order. The values are zeroed before each additive load. The context
+selects the layout: `matrices` also copies the values into raw row-major N-by-N
+G and C, whose other positions are always zero; `entries` returns no matrices, so
+its cost does not depend on N squared. These raw
 values are not circuit-assembled results; the separate map defines their relation
 to active unknowns. Names, units, nature references and flow tags preserve native
 metadata. Packed array-writer capacities and ordering are not used for evaluation.
@@ -92,7 +97,13 @@ Workspace arithmetic is checked before allocation or multiplication; diagnostic
 and string sublimits are included in the workspace budget. Native generated code
 is trusted executable code and can allocate internally before returning; these
 native allocations cannot be preemptively capped by the shim's allocation budget.
-The caller serializes every evaluator operation and retains the exclusive lease.
+The caller serializes the operations of one evaluator and retains its lease.
+Several evaluators can share one library, and their operations can run at the same
+time. Each evaluator owns its model, instance, state and result storage. The shared
+image has one mutable slot that this module writes, the logger. It is written once
+with an atomic exchange, because every evaluator binds the same function before its
+first callback. OSDI keeps all other mutable model data in the model and instance
+blocks; a library that writes other global data is outside this contract.
 
 ## Verification and Change Impact
 

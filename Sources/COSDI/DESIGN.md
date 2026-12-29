@@ -27,7 +27,7 @@ Model physics, compiler implementation and simulator policy are external.
 | [swift-osdi](../../DESIGN.md) | parent | Native module composition | Swift-to-C boundary | Native-host qualification is explicit |
 | [CompilerPrecision](CompilerPrecision/DESIGN.md) | child | Versioned program and setup tables | Compiler-owned arithmetic | Separate optional extension |
 | [Loading](Loading/DESIGN.md) | child | Open/inspect/close, zeroed storage | Native owner implementation | Borrowed metadata follows owner lifetime |
-| [DeviceEvaluation](DeviceEvaluation/DESIGN.md) | child | Prepared native model and raw F/Q/G/C | Point evaluation | Exclusive library lease outlives context |
+| [DeviceEvaluation](DeviceEvaluation/DESIGN.md) | child | Prepared native model and raw F/Q/G/C | Point evaluation | Library lease outlives context; evaluators can share a library |
 
 ## Architecture
 

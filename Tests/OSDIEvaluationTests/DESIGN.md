@@ -22,7 +22,7 @@ point, DC and STATIC at time zero with limiting disabled.
 
 | Design | Relationship | Contract Used | Summary | Cautions |
 |---|---|---|---|---|
-| [Runtime](../../Sources/OSDIRuntime/DESIGN.md) | verification target | Preparation, exclusive evaluator, scoped views | Actual native execution | No implicit state acceptance |
+| [Runtime](../../Sources/OSDIRuntime/DESIGN.md) | verification target | Preparation, shared image, scoped views | Actual native execution | No implicit state acceptance |
 | [Contracts](../../Sources/OSDIContracts/ModelEvaluation/DESIGN.md) | verification target | Typed options, topology, parameters | Portable boundary | Raw descriptor order |
 | [Fixtures](Fixtures/DESIGN.md) | child | Actual Verilog-A programs | Analytic and feature evidence | Compiler syntax must be exercised |
 | [Support](FixtureSupport/DESIGN.md) | child | Isolated serialized capture | Immutable independent references | No S1 fixture sharing |
@@ -56,10 +56,10 @@ point evaluation do not silently accept candidate state. Wrong dimensions, types
 scopes, duplicate aliases, nonfinite values, native initialization failures and
 resource constraints must remain explicit failures.
 
-A held prepared owner keeps concurrent metadata reads valid while every close and
-second preparation attempt refuses with `libraryInUse`. The evaluation callback
+A held prepared owner keeps concurrent metadata reads valid while every close
+attempt refuses with `libraryInUse` and further models can be prepared. The evaluation callback
 reenters those same operations synchronously, proving client code executes outside
-the owner mutex. Explicit model close releases admission for a new preparation.
+the owner mutex. The library closes after the last model closes.
 
 ## Failure, Concurrency, and Constraints
 

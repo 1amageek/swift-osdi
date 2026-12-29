@@ -310,7 +310,9 @@ temperature can change the prepared topology. Array parameter assignments are an
 explicit unsupported capability.
 
 F/Q have raw node length N and G/C are raw row-major N by N matrices, including
-collapsed raw nodes. `nextState` is a candidate, with no implicit acceptance.
+collapsed raw nodes. A context with `jacobianLayout: .entries` returns only the values
+at `OSDIPreparedModel.jacobianEntries`. Several prepared models can share one library
+and can be evaluated at the same time. `nextState` is a candidate, with no implicit acceptance.
 Workspace limits exclude mapped libraries, Swift/report serialization and total
 RSS. Ordinary JSON canonicalizes signed zero; API comparisons preserve its bits.
 

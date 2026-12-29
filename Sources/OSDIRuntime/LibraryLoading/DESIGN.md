@@ -58,9 +58,8 @@ Native owner construction and publication accept a `sending OpaquePointer`: call
 relinquish the disconnected native-handle region on entry, including publication
 failure. The initializer transfers that region into the sole Mutex-owned State.
 No caller may retain an independently usable native handle after transfer; immutable
-metadata contains only copied values. Evaluation leases additionally admit at most
-one prepared session per shared image under this same Mutex; ordinary S1 storage
-leases remain independent and may coexist. Internal synchronous handle borrowing
+metadata contains only copied values. Storage and prepared models hold the same kind
+of counted lease, and any number can coexist. The image closes only without leases. Internal synchronous handle borrowing
 requires a live lease and runs its foreign-operation body after releasing Mutex.
 `OSDIStorageLease` remains internal and noncopyable; `@usableFromInline` exports
 its nominal type metadata because public noncopyable storage contains the lease in
@@ -69,7 +68,7 @@ to that nominal descriptor. Metadata availability is an ABI obligation, not publ
 lease construction, state access or a second image authority. Stored ownership,
 lease admission/release and Mutex isolation are unchanged.
 
-Session destruction precedes evaluation-lease release. This is an ownership boundary, not unchecked
+Session destruction precedes lease release. This is an ownership boundary, not unchecked
 Sendable conformance or a target-specific synchronization exception.
 
 ## Failure, Concurrency, and Constraints

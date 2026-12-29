@@ -93,7 +93,7 @@ ArtifactReference + availability + ArtifactAccessing
     -> COSDI: upstream ABI + system dynamic loader + descriptor admission
       -> immutable metadata / retained library owner
         -> run-local stable zeroed storage / scoped MutableSpan
-        -> exclusive prepared point session / scoped F/Q/G/C and candidate state
+        -> prepared point sessions on a shared image / scoped F/Q/G/C and candidate state
 ```
 
 The portable Contracts target uses only the Swift standard library. Only Runtime imports host I/O/digest implementations and

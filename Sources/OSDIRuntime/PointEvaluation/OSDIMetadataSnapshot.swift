@@ -3,6 +3,7 @@ import OSDIContracts
 
 internal struct OSDIMetadataSnapshot {
     let topology: OSDIPreparedTopology
+    let jacobianEntries: [OSDIJacobianEntry]
     let noiseSources: [OSDINoiseSourceInfo]
     let parameters: [OSDIParameterInfo]
     let resolved: [OSDIResolvedParameter]
@@ -15,7 +16,9 @@ internal struct OSDIMetadataSnapshot {
         guard Int(info.node_count) == descriptor.nodeCount, Int(info.state_count) == descriptor.stateCount,
               info.active_unknown_count <= info.node_count, info.node_count == 0 || info.collapse_map != nil,
               info.diagnostic_count <= limits.maximumDiagnosticCount,
-              info.diagnostic_count == 0 || info.diagnostics != nil else { throw .invalidRange }
+              info.diagnostic_count == 0 || info.diagnostics != nil,
+              Int(info.jacobian_count) <= descriptor.jacobianEntryCount,
+              info.jacobian_count == 0 || info.jacobian != nil else { throw .invalidRange }
         var nodes: [OSDINodeInfo] = []; nodes.reserveCapacity(descriptor.nodeCount)
         for index in 0..<descriptor.nodeCount {
             var node = cs_osdi_node_info_record()
@@ -40,6 +43,16 @@ internal struct OSDIMetadataSnapshot {
         }
         do { topology = try OSDIPreparedTopology(nodes: nodes, activeUnknownCount: Int(info.active_unknown_count), stateCount: Int(info.state_count)) }
         catch { throw .contract(error) }
+        var entries: [OSDIJacobianEntry] = []; entries.reserveCapacity(Int(info.jacobian_count))
+        for index in 0..<Int(info.jacobian_count) {
+            let position = info.jacobian![index]
+            guard position.equation_node < info.node_count, position.unknown_node < info.node_count else { throw .invalidRange }
+            do {
+                entries.append(try OSDIJacobianEntry(equationNodeIndex: Int(position.equation_node),
+                    unknownNodeIndex: Int(position.unknown_node)))
+            } catch { throw .contract(error) }
+        }
+        jacobianEntries = entries
         let (noiseBytes, noiseOverflow) = UInt64(descriptor.noiseSourceCount).multipliedReportingOverflow(by: UInt64(MemoryLayout<OSDINoiseSourceInfo>.stride))
         guard !noiseOverflow, noiseBytes <= limits.maximumWorkspaceBytes else { throw .resourceLimit }
         var sources: [OSDINoiseSourceInfo] = []; sources.reserveCapacity(descriptor.noiseSourceCount)

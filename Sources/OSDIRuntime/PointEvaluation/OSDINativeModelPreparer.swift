@@ -9,7 +9,7 @@ public struct OSDINativeModelPreparer: OSDIModelPreparing {
                         options: borrowing OSDIPreparationOptions) throws(OSDIError) -> OSDIPreparedModel {
         guard library.descriptors.indices.contains(descriptorIndex) else { throw .invalidRange }
         let descriptor = library.descriptors[descriptorIndex]
-        let lease = try library.owner.acquireLease(descriptor: descriptor, evaluation: true)
+        let lease = try library.owner.acquireLease(descriptor: descriptor)
         let bridge = try OSDIPreparationBridge(options: options)
         var evaluator: OpaquePointer?
         var error = cs_osdi_error()
@@ -27,7 +27,8 @@ public struct OSDINativeModelPreparer: OSDIModelPreparing {
             let snapshot = try lease.withNativeLibrary { handle throws(OSDIError) in
                 try OSDIMetadataSnapshot(library: handle, evaluator: evaluator, descriptor: descriptor, limits: options.limits)
             }
-            return OSDIPreparedModel(handle: evaluator, lease: consume lease, topology: snapshot.topology, noiseSources: snapshot.noiseSources,
+            return OSDIPreparedModel(handle: evaluator, lease: consume lease, topology: snapshot.topology,
+                jacobianEntries: snapshot.jacobianEntries, noiseSources: snapshot.noiseSources,
                 parameterMetadata: snapshot.parameters, resolvedParameters: snapshot.resolved,
                 diagnostics: snapshot.diagnostics, limits: options.limits, preparation: copy options, modelReference: library.reference)
         } catch {

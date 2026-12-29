@@ -145,6 +145,11 @@ typedef struct cs_osdi_diagnostic {
     uint32_t level; /* Native level and LOG_FMT_ERR bit are retained. */
     cs_osdi_string_view message;
 } cs_osdi_diagnostic;
+/* One position of the prepared Jacobian: raw equation node and raw unknown node. */
+typedef struct cs_osdi_jacobian_position {
+    uint32_t equation_node;
+    uint32_t unknown_node;
+} cs_osdi_jacobian_position;
 typedef struct cs_osdi_evaluator_info_record {
     uint32_t node_count;
     uint32_t active_unknown_count;
@@ -152,12 +157,15 @@ typedef struct cs_osdi_evaluator_info_record {
     const uint32_t *collapse_map; /* Dense active index or UINT32_MAX ground. */
     uint32_t diagnostic_count;
     const cs_osdi_diagnostic *diagnostics;
+    uint32_t jacobian_count;
+    const cs_osdi_jacobian_position *jacobian; /* Unique, in ascending row-major order. */
 } cs_osdi_evaluator_info_record;
 /* Stable mode numbers: DC=0, AC=1, transient=2, transient IC=3, noise=4. */
 typedef struct cs_osdi_evaluation_context {
     uint32_t mode;
     double time_seconds;
     double noise_frequency_hz; /* Required only for noise; zero otherwise. */
+    uint32_t jacobian_layout; /* 0 = matrices and entries, 1 = entries only. */
 } cs_osdi_evaluation_context;
 typedef struct cs_osdi_noise_source_info_record {
     cs_osdi_string_view name;
@@ -171,8 +179,8 @@ typedef struct cs_osdi_result_view {
     uint32_t state_count;
     const double *f;
     const double *q;
-    const double *g; /* Raw row-major node_count squared. */
-    const double *c; /* Raw row-major node_count squared. */
+    const double *g; /* Raw row-major node_count squared; NULL for entries only. */
+    const double *c; /* Raw row-major node_count squared; NULL for entries only. */
     const double *next_state;
     uint32_t noise_count;
     const double *noise_densities;
@@ -181,6 +189,9 @@ typedef struct cs_osdi_result_view {
     uint32_t model_flags;
     uint32_t diagnostic_count;
     const cs_osdi_diagnostic *diagnostics;
+    uint32_t jacobian_count;
+    const double *jacobian_g; /* One value for each prepared position. */
+    const double *jacobian_c;
 } cs_osdi_result_view;
 
 int32_t cs_osdi_node_info(const cs_osdi_library *library, uint32_t descriptor,
@@ -190,8 +201,10 @@ int32_t cs_osdi_parameter_info(const cs_osdi_library *library, uint32_t descript
 int32_t cs_osdi_parameter_alias(const cs_osdi_library *library, uint32_t descriptor,
                                 uint32_t parameter, uint32_t alias, cs_osdi_string_view *out_alias,
                                 cs_osdi_error *error);
-/* The caller's exclusive library lease must outlive the evaluator. All inputs are
- * borrowed only for this call; prepared string/simulation values are copied. */
+/* The caller's library lease must outlive the evaluator. Several evaluators can share
+ * one library. Calls on different evaluators can run at the same time; the caller
+ * serializes calls on one evaluator. All inputs are borrowed only for this call;
+ * prepared string/simulation values are copied. */
 int32_t cs_osdi_prepare(cs_osdi_library *library, uint32_t descriptor,
                         const cs_osdi_prepare_options *options,
                         cs_osdi_evaluator **out_evaluator, cs_osdi_error *error);

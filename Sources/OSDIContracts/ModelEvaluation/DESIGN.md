@@ -47,6 +47,8 @@ indices cover the prepared dimension and state counts are nonnegative.
 The fixed S2 point profile requests resistive/reactive residuals and Jacobians,
 operating-point calculation, DC/static analysis at time zero, with limiting off.
 Raw F/Q have N entries and raw G/C are row-major N by N in descriptor order.
+`OSDIJacobianLayout.entries` replaces the matrices by one value for each
+`OSDIJacobianEntry`, for callers that assemble a sparse matrix.
 They are not a reduced circuit equation. Previous state is an explicit input;
 next state is a candidate result with no automatic acceptance. Delay/history
 analyses and circuit solving are outside this profile.

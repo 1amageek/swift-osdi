@@ -378,7 +378,11 @@ int32_t cs_osdi_bind_logger(cs_osdi_library *library,
     void (**slot)(void *, const char *, uint32_t) = dlsym(library->handle, "osdi_log");
     if (!slot || (uintptr_t)slot % _Alignof(void *))
         return failure(error, CS_OSDI_MISSING_SYMBOL, UINT32_MAX, "osdi_log", "A writable native logger slot is required for execution");
-    *slot = logger;
+    /* Evaluators share this slot. Write it once, so that no write can overlap a callback of another evaluator:
+     * every evaluator binds the logger before its first callback. */
+    void (*previous)(void *, const char *, uint32_t) = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    while (previous != logger
+           && !__atomic_compare_exchange_n(slot, &previous, logger, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
     return CS_OSDI_SUCCESS;
 #else
     (void)library; (void)logger;

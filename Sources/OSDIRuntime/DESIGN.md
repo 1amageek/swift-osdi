@@ -26,7 +26,7 @@ or solve circuit analyses.
 ```text
 LibraryLoading -> COSDI + Foundation host acquisition
 StableStorage -> strong library lease + COSDI allocation
-PointEvaluation -> exclusive execution lease + native setup/eval + raw F/Q/G/C views
+PointEvaluation -> shared image lease + native setup/eval + raw F/Q/G/C views
 ```
 
 ## Contracts and Invariants
