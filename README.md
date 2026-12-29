@@ -95,9 +95,9 @@ Existing 1.x tags remain unchanged.
 Requires Swift 6.4.0 and an Xcode/macOS SDK supporting macOS 26.
 Use the default `swift` executable.
 
-The source-only release target is **2.0.0**. It includes the migration above and
-Python-free ordinary fixture preparation. Release admission verifies the canonical
-public `exact: "2.0.0"` consumer, API/CLI persistence and precision worker binding.
+The source-only release target is **2.1.0**. It adds shared images, sparse Jacobians and
+kept model copies to 2.0.0; see the [changelog](CHANGELOG.md). Release admission verifies the canonical
+public `exact: "2.1.0"` consumer, API/CLI persistence and precision worker binding.
 
 [Package.swift](Package.swift) requires exact public CircuiteFoundation **26.1021.1**;
 [Package.resolved](Package.resolved) binds it to
@@ -193,7 +193,7 @@ The [external consumer tool](Tools/OSDIConsumerVerification/DESIGN.md) performs 
 fresh source/dependency resolution with explicit public version and commit
 bindings; its
 `--help` documents the exact invocation. It requires no experimental Swift flags
-in the consuming package. Select `--precision` for the required 2.0.0 release/CI
+in the consuming package. Select `--precision` for the required 2.1.0 release/CI
 public source-fact probe, including an actual optional precision export, borrowed
 conditional identities, wrong-operation/limit refusals and explicit cleanup.
 Ordinary mode remains available for lightweight point API/CLI checks. The source
@@ -312,7 +312,8 @@ explicit unsupported capability.
 F/Q have raw node length N and G/C are raw row-major N by N matrices, including
 collapsed raw nodes. A context with `jacobianLayout: .entries` returns only the values
 at `OSDIPreparedModel.jacobianEntries`. Several prepared models can share one library
-and can be evaluated at the same time. `nextState` is a candidate, with no implicit acceptance.
+and can be evaluated at the same time. `OSDINativeLibraryLoader(stagedCopyRetention: .kept)`
+leaves the verified model file for later loads, which skip the first-load check of macOS. `nextState` is a candidate, with no implicit acceptance.
 Workspace limits exclude mapped libraries, Swift/report serialization and total
 RSS. Ordinary JSON canonicalizes signed zero; API comparisons preserve its bits.
 
@@ -395,7 +396,7 @@ OpenVAFSupport — Copyright (c) 2026, 1amageek — originates from
 notice and its visible attribution requirements. Upstream-derived compiler patch
 material remains subject to its upstream GPL terms as that notice specifies.
 
-Version 2.0.0 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
+Version 2.1.0 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
 model library or GMP/MPFR archive is included as a release asset. Local builds
 remain supported; binary redistribution requires reviewing the actual linked
 licenses and satisfying their corresponding-source/relinking obligations.

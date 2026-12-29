@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.0 — 2026-12-30 — source release candidate
+
+- Several prepared models can share one library and can be evaluated at the same time.
+  Preparing a second model on an image no longer fails with `libraryInUse`; closing a
+  library with live models still does.
+- Add `OSDIPreparedModel.jacobianEntries` and `OSDIEvaluationContext.jacobianLayout`.
+  The `.entries` layout returns one value for each declared position instead of matrices.
+  The default stays `.matrices`.
+- Add `OSDIStagedCopyRetention` to `OSDINativeLibraryLoader`. `.kept` leaves the verified
+  model file in the staging directory for later loads, and refuses a changed file with
+  `OSDIKeptCopyError`. The default `.untilClose` removes it as before.
+- Copy the parameter metadata of a descriptor once for each library.
+- Validate phi keys and check transfer coverage of the precision worker in linear time.
+- All 2.0.0 declarations and command forms stay source compatible. Dependencies, licenses,
+  the host/toolchain scope and source-only distribution are unchanged. No new model
+  qualification is claimed.
+
 ## 2.0.0 — 2026-10-21 — source release candidate
 
 - Expose four products: OSDIContracts, OSDIRuntime, osdi and osdi-precision-worker.

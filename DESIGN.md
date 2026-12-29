@@ -210,7 +210,7 @@ The root LICENSE/NOTICE and separately identified upstream exceptions are author
 
 [Release admission](RELEASING.md) owns fresh Native Debug, precision Release,
 Address Sanitizer, ordinary Python-denied cache verification and independent public
-`exact: "2.0.0"` consumer gates. Prior 1.2.1/1.2.2 metadata-only compatibility
+`exact: "2.1.0"` consumer gates. Prior 1.2.1/1.2.2 metadata-only compatibility
 receipts remain historical. Version 2.0 changes module/CLI composition and native
 test preparation; those old receipts do not qualify the changed executable or new
 dependency graph. Current finite generic fixtures bind a freshly built worker and

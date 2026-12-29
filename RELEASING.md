@@ -1,6 +1,6 @@
 # Source release procedure
 
-The source release is prepared as **2.0.0**, dated **2026-10-21**. This
+The source release is prepared as **2.1.0**, dated **2026-12-30**. This
 document describes admission and manual publication; prepared version metadata
 does not mean a tag or release has been published.
 
@@ -41,6 +41,15 @@ legacy capture. Preparation identity compares original UTF-8 bytes; Unicode
 canonical equivalence does not replace byte identity. Its resource accounting
 covers managed initialized payload and required simultaneous scratch, not allocator
 rounding/metadata, stack, cryptographic backend internals or hard process RSS.
+
+## 2.1.0 boundary
+
+Version 2.1 adds shared images, the sparse Jacobian layout, kept model copies and one
+metadata copy for each library, plus the linear-time phi checks of the precision worker.
+It keeps the products, dependencies and defaults of 2.0. Require the three CI lanes and
+the public-revision and exact-version consumers below. Actual-model evidence of earlier
+releases stays bound to its original workers; this release claims no new qualification.
+Unpublished commits outside the candidate, including LocalAccess, are not part of it.
 
 ## 2.0.0 composition and test-preparation boundary
 
@@ -132,7 +141,7 @@ model gates do not qualify those paths or permit fabricated model inputs.
 
 ## Admission checklist
 
-1. Confirm repository owner, branch, exact source commit and proposed `2.0.0` tag.
+1. Confirm repository owner, branch, exact source commit and proposed `2.1.0` tag.
    Inspect existing tags/remotes and pending changes. Never overwrite a tag or
    rewrite history as part of this procedure.
 2. Confirm the root GPL-3.0-only LICENSE and the MIT permission at the exact
@@ -170,8 +179,8 @@ model gates do not qualify those paths or permit fabricated model inputs.
    conditional identity path, wrong-operation/limit refusals and cleanup. A CI `file://` source clone tests package consumption only;
    it does not prove the release revision is publicly fetchable. After the reviewed
    source tag exists, the separate public remote run must use
-   `--source-version 2.0.0` and the exact tagged `--source-revision`, producing the downstream
-   `exact: "2.0.0"` requirement. A revision-only candidate check does not replace it.
+   `--source-version 2.1.0` and the exact tagged `--source-revision`, producing the downstream
+   `exact: "2.1.0"` requirement. A revision-only candidate check does not replace it.
 6. For model claims, retain exact source/include/compiler/model/program/setup,
    numeric profile, worker and independent reference identities with successful
    receipts. Record selected and excluded families/cases explicitly. Missing,
@@ -197,7 +206,7 @@ model gates do not qualify those paths or permit fabricated model inputs.
    by the repository owner; obtain it only when absent. Tag creation/push and GitHub
    release publication are separate from routine commits.
 10. After authorization, publish the reviewed source tag. Verify its exact commit,
-    run the fresh public `exact: "2.0.0"` consumer, and inspect the tagged source
+    run the fresh public `exact: "2.1.0"` consumer, and inspect the tagged source
     archive before creating the source-only GitHub release. Then verify that the
     remote tag still resolves to the reviewed source commit and the published
     assets match the source-only contract. Record the actual publication result.
