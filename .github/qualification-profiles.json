@@ -1,7 +1,7 @@
 {
   "schema": "osdi.release-qualification-index.v1",
   "releaseVersion": "2.1.0",
-  "intendedSourceReleaseDate": "2026-10-21",
+  "intendedSourceReleaseDate": "2026-12-30",
   "status": "scope-index-not-a-publication-or-success-receipt",
   "host": {
     "platform": "macOS",

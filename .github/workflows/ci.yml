@@ -120,12 +120,16 @@ jobs:
           for key in list(environment):
               if key.startswith('OSDI_') and key not in ('OSDI_TEST_CLANG', 'OSDI_TEST_CACHE_DIRECTORY'):
                   del environment[key]
+          # The build has its own limit, so the test limit detects only a stopped test.
+          with (output/'build.log').open('w') as log:
+              subprocess.run(['swift', 'build', '--build-tests', '--jobs', '2'], cwd=root, env=environment,
+                             stdout=log, stderr=subprocess.STDOUT, timeout=600, check=True)
           reports = []
           for name in ('cold', 'warm'):
               before = counter.read_text().count('compile\n') if counter.exists() else 0
               started = time.monotonic()
               with (output/(name+'.log')).open('w') as log:
-                  subprocess.run(['swift', 'test', '--jobs', '2'], cwd=root, env=environment,
+                  subprocess.run(['swift', 'test', '--skip-build'], cwd=root, env=environment,
                                  stdout=log, stderr=subprocess.STDOUT, timeout=120, check=True)
               builds = counter.read_text().count('compile\n')-before
               assert (builds > 0 if name == 'cold' else builds == 0), (name, builds)
