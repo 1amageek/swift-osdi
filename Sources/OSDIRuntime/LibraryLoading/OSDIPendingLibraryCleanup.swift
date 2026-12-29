@@ -13,7 +13,7 @@ public final class OSDIPendingLibraryCleanup: Sendable {
     private let stagingDirectory: URL?
     private let delegatedOwner: OSDILibraryOwner?
 
-    internal init(handle: sending OpaquePointer, stagingDirectory: URL) {
+    internal init(handle: sending OpaquePointer, stagingDirectory: URL?) {
         state = Mutex(State(handle: handle))
         self.stagingDirectory = stagingDirectory
         delegatedOwner = nil
@@ -58,10 +58,7 @@ public final class OSDIPendingLibraryCleanup: Sendable {
             }
             state.withLock { $0.handle = nil }
         }
-        guard let stagingDirectory else {
-            preconditionFailure("Native OSDI cleanup is missing its private directory")
-        }
-        do { try FileManager.default.removeItem(at: stagingDirectory) }
+        do { if let stagingDirectory { try FileManager.default.removeItem(at: stagingDirectory) } }
         catch {
             state.withLock { $0.closing = false }
             throw .host(operation: "remove staging directory", underlying: error)

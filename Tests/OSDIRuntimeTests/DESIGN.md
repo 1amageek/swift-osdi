@@ -52,6 +52,12 @@ image loaded after the public library value is dropped. Final storage release
 unloads the image. Successful close is idempotent and rejects new storage; copied
 metadata remains usable afterward.
 
+A kept copy must serve later loads without a second file, share one image between two
+libraries with separate storage, and stay after close. Concurrent first loads leave one
+file. A kept file with other content, write permission or another file type is refused
+with its reason before any constructor event and stays unchanged. A changed source is
+refused although a valid kept file exists.
+
 ## Failure, Concurrency, and Constraints
 
 All marker-sensitive tests belong to one serialized suite. The shared setup actor

@@ -10,7 +10,7 @@ internal struct OSDIMetadataSnapshot {
     let diagnostics: [OSDIDiagnostic]
 
     init(library: OpaquePointer, evaluator: OpaquePointer, descriptor: OSDIDescriptorInfo,
-         limits: OSDIEvaluationLimits) throws(OSDIError) {
+         catalog: OSDIParameterCatalog, limits: OSDIEvaluationLimits) throws(OSDIError) {
         var info = cs_osdi_evaluator_info_record(), error = cs_osdi_error()
         guard cs_osdi_evaluator_info(evaluator, &info, &error) == 0 else { throw .native(NativeIssueBridge.issue(error)) }
         guard Int(info.node_count) == descriptor.nodeCount, Int(info.state_count) == descriptor.stateCount,
@@ -75,35 +75,11 @@ internal struct OSDIMetadataSnapshot {
         noiseSources = sources
         let (parameterCount, overflow) = descriptor.parameterCount.addingReportingOverflow(descriptor.operatingPointCount)
         guard !overflow else { throw .resourceLimit }
-        var metadata: [OSDIParameterInfo] = []; metadata.reserveCapacity(parameterCount)
+        guard catalog.parameters.count == parameterCount else { throw .invalidRange }
         var values: [OSDIResolvedParameter] = []
-        for index in 0..<parameterCount {
-            var parameter = cs_osdi_parameter_info_record()
-            guard cs_osdi_parameter_info(library, UInt32(descriptor.index), UInt32(index), &parameter, &error) == 0 else {
-                throw .native(NativeIssueBridge.issue(error))
-            }
-            guard let rawKind = Int32(exactly: parameter.kind), let kind = OSDIParameterKind(rawValue: rawKind),
-                  let rawType = Int32(exactly: parameter.value_type), let type = OSDIParameterType(rawValue: rawType) else { throw .invalidRange }
-            var names = [try OSDINativeText.copy(parameter.name, maximumBytes: limits.maximumStringBytes)]
-            for alias in 0..<parameter.alias_count {
-                var name = cs_osdi_string_view()
-                guard cs_osdi_parameter_alias(library, UInt32(descriptor.index), UInt32(index), alias, &name, &error) == 0 else {
-                    throw .native(NativeIssueBridge.issue(error))
-                }
-                names.append(try OSDINativeText.copy(name, maximumBytes: limits.maximumStringBytes))
-            }
-            let fact: OSDIParameterInfo
-            do {
-                fact = try OSDIParameterInfo(index: index, names: names, kind: kind, type: type,
-                    arrayLength: Int(parameter.array_length),
-                    description: OSDINativeText.copy(parameter.description, maximumBytes: limits.maximumStringBytes),
-                    units: OSDINativeText.copy(parameter.units, maximumBytes: limits.maximumStringBytes))
-            } catch let failure as OSDIError { throw failure }
-            catch let failure as OSDIContractError { throw .contract(failure) }
-            catch { throw .host(operation: "copy parameter metadata", underlying: error) }
-            metadata.append(fact)
-            if index < descriptor.parameterCount, fact.arrayLength == 0, kind != .operatingPoint {
-                let scopes: [OSDIParameterScope] = kind == .instance ? [.model, .instance] : [.model]
+        for (index, fact) in catalog.parameters.enumerated() {
+            if index < descriptor.parameterCount, fact.arrayLength == 0, fact.kind != .operatingPoint {
+                let scopes: [OSDIParameterScope] = fact.kind == .instance ? [.model, .instance] : [.model]
                 for scope in scopes {
                     var value = cs_osdi_value(), modelGiven: UInt32 = 0, instanceGiven: UInt32 = 0
                     guard cs_osdi_evaluator_parameter(evaluator, UInt32(index), UInt32(scope.rawValue), &value,
@@ -122,7 +98,7 @@ internal struct OSDIMetadataSnapshot {
                 }
             }
         }
-        parameters = metadata; resolved = values
+        parameters = catalog.parameters; resolved = values
         var copiedDiagnostics: [OSDIDiagnostic] = []; copiedDiagnostics.reserveCapacity(Int(info.diagnostic_count))
         for index in 0..<Int(info.diagnostic_count) {
             let diagnostic = info.diagnostics![index]

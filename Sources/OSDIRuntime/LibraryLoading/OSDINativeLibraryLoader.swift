@@ -6,15 +6,20 @@ import OSDIContracts
 /// Loads an existing native OSDI image. This does not invoke a compiler or model evaluator.
 public struct OSDINativeLibraryLoader: OSDILibraryLoading {
     public let stagingParentDirectory: URL
+    public let stagedCopyRetention: OSDIStagedCopyRetention
 
-    public init(stagingParentDirectory: URL = FileManager.default.temporaryDirectory) {
+    /// Creates a loader that stages model files in `stagingParentDirectory`.
+    public init(stagingParentDirectory: URL = FileManager.default.temporaryDirectory,
+                stagedCopyRetention: OSDIStagedCopyRetention = .untilClose) {
         self.stagingParentDirectory = stagingParentDirectory
+        self.stagedCopyRetention = stagedCopyRetention
     }
 
     public func load(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing,
                      limits: OSDILoadLimits) async throws(OSDIError) -> OSDILibrary {
-        let directory = try await OSDIArtifactMaterializer(parent: stagingParentDirectory)
-            .materialize(intent, source: source)
+        let image = try await OSDIArtifactMaterializer(parent: stagingParentDirectory)
+            .materialize(intent, source: source, retention: stagedCopyRetention)
+        let directory = image.removableDirectory
         if Task.isCancelled {
             try Self.failRemoving(directory, primary: .cancelled)
         }
@@ -23,7 +28,7 @@ public struct OSDINativeLibraryLoader: OSDILibraryLoading {
             maximum_storage_bytes: limits.maximumStorageBytes)
         var handle: OpaquePointer?
         var issue = cs_osdi_error()
-        let status = directory.appendingPathComponent("model.osdi").path.withCString {
+        let status = image.file.path.withCString {
             cs_osdi_open($0, &nativeLimits, &handle, &issue)
         }
         if status == CS_OSDI_CLOSE_FAILED, let handle {
@@ -41,7 +46,8 @@ public struct OSDINativeLibraryLoader: OSDILibraryLoading {
             reference: intent.expectedReference, limits: limits)
     }
 
-    private static func failRemoving(_ directory: URL, primary: OSDIError) throws(OSDIError) -> Never {
+    private static func failRemoving(_ directory: URL?, primary: OSDIError) throws(OSDIError) -> Never {
+        guard let directory else { throw primary }
         do { try FileManager.default.removeItem(at: directory) }
         catch { throw .cleanup(primary: primary,
             secondary: .host(operation: "removePrivateDirectory", underlying: error)) }

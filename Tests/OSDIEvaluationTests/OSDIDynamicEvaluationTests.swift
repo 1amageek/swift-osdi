@@ -96,7 +96,7 @@ struct OSDIDynamicEvaluationTests {
     @Test
     func signedWhiteNoiseUsesFixedBiasMagnitudeAndCanonicalZero() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
-        #expect(fixtures.protocolLibraries.count == 15)
+        #expect(fixtures.protocolLibraries.count == 16)
         let limits = try EvaluationFixtureRequest.limits()
         let context = try OSDIEvaluationContext(mode: .noise, timeSeconds: 0, noiseFrequencyHz: 10)
         for (name, expected) in [("negative_noise", 1.0), ("negative_zero_noise", 0.0)] {

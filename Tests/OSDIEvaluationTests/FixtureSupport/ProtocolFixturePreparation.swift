@@ -6,7 +6,7 @@ enum ProtocolFixturePreparation {
     static func prepare(root: URL) async throws -> ProtocolFixtureManifest {
         let names = ["state", "fatal", "finish", "stop", "diagnostics", "diagnostic_overflow",
                      "logged_error", "limiting", "unknown_flags", "nonfinite_output", "negative_noise",
-                     "nonfinite_noise", "time_state_charge", "no_charge", "negative_zero_noise"]
+                     "nonfinite_noise", "time_state_charge", "no_charge", "negative_zero_noise", "parameters"]
         let compiler = try await FixtureCompiler.selected()
         let cacheDirectory = ProcessInfo.processInfo.environment["OSDI_TEST_CACHE_DIRECTORY"]
             .map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent(".build/osdi-fixture-cache-v1")

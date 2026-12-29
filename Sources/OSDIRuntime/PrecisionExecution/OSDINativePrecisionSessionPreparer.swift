@@ -87,7 +87,7 @@ public struct OSDINativePrecisionSessionPreparer: OSDIPrecisionSessionPreparing,
               UInt64(program.setupByteCount) <= options.maximumMappingBytes else { throw .resourceLimit }
         let programSHA = try OSDIPrecisionProgramBuilder.digestBytes(program.programDigest)
         let profileSHA = try OSDIPrecisionProgramBuilder.digestBytes(numericProfile)
-        let directory = try await OSDIArtifactMaterializer(parent: stagingParentDirectory).materialize(worker, source: source)
+        let directory = try await OSDIArtifactMaterializer(parent: stagingParentDirectory).stage(worker, source: source)
         var native = cs_osdi_precision_process_options(maximum_mapping_bytes: options.maximumMappingBytes,
             arena_bytes: options.arenaBytes, maximum_work_units: options.maximumWorkUnits,
             startup_timeout_nanoseconds: options.startupTimeoutNanoseconds,
@@ -99,7 +99,7 @@ public struct OSDINativePrecisionSessionPreparer: OSDIPrecisionSessionPreparing,
         withUnsafeMutableBytes(of: &native.program_sha256) { $0.copyBytes(from: programSHA) }
         withUnsafeMutableBytes(of: &native.worker_profile_sha256) { $0.copyBytes(from: profileSHA) }
         var handle: OpaquePointer?, issue = cs_osdi_precision_process_issue()
-        let status = directory.appendingPathComponent("model.osdi").path.withCString { path in
+        let status = directory.appendingPathComponent(OSDIArtifactMaterializer.fileName).path.withCString { path in
             program.withProgramBytes { bytes in program.withSetupBytes { setup in
                 if (operation == .decisionCover || operation == .constitutiveIdentities), let decisionCoverLimits {
                     var limits = cs_osdi_cover_limits_v4(maximum_steps: decisionCoverLimits.maximumSteps,

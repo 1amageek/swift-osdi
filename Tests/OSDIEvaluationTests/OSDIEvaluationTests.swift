@@ -261,6 +261,26 @@ struct OSDIEvaluationTests {
     }
 
     @Test
+    func laterModelsShareParameterMetadataAndKeepTheirOwnLimits() async throws {
+        let fixtures = try await ProtocolFixtureCache.shared.fixtures()
+        let library = try await EvaluationArtifact(protocolPath("parameters", fixtures)).load()
+        var first = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
+        var second = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
+        #expect(first.parameterMetadata.map(\.names) == [["gain", "amplification"]])
+        #expect(second.parameterMetadata == first.parameterMetadata)
+        #expect(second.resolvedParameters == first.resolvedParameters)
+        let longest = try #require(first.parameterMetadata.flatMap { $0.names + [$0.description, $0.units] }.map(\.utf8.count).max())
+        let small = try OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576, maximumDiagnosticCount: 16,
+            maximumDiagnosticBytes: 4096, maximumStringBytes: UInt64(longest - 1))
+        do {
+            var refused = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions(limits: small))
+            refused.close()
+            Issue.record("Shared metadata bypassed the limit of a later preparation")
+        } catch { guard case OSDIError.resourceLimit = error else { throw error } }
+        first.close(); second.close(); try library.close()
+    }
+
+    @Test
     func entriesLayoutOmitsTheMatricesAndKeepsAllOtherOutputs() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
         let library = try await EvaluationArtifact(protocolPath("state", fixtures)).load()

@@ -17,5 +17,13 @@ internal struct OSDIStorageLease: ~Copyable, Sendable {
         return try body(handle)
     }
 
+    /// Runs `body` with the native library and the parameter metadata of the leased descriptor.
+    internal func withParameterCatalog<Result>(maximumStringBytes: UInt64,
+        _ body: (OpaquePointer, OSDIParameterCatalog) throws(OSDIError) -> Result) throws(OSDIError) -> Result {
+        let handle = try owner.leasedHandle()
+        let catalog = try owner.parameterCatalog(descriptor: descriptor, handle: handle, maximumStringBytes: maximumStringBytes)
+        return try body(handle, catalog)
+    }
+
     deinit { owner.releaseLease() }
 }

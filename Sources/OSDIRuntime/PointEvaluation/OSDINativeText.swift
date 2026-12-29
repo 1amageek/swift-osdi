@@ -1,4 +1,5 @@
 import COSDI
+import Foundation
 
 internal enum OSDINativeText {
     static func copy(_ value: cs_osdi_string_view, maximumBytes: UInt64) throws(OSDIError) -> String {
@@ -6,7 +7,7 @@ internal enum OSDINativeText {
         if count == 0 { return "" }
         guard let data = value.data else { throw .invalidRange }
         let bytes = UnsafeRawBufferPointer(start: data, count: count)
-        guard let text = String(validating: bytes, as: UTF8.self), !text.utf8.contains(0) else { throw .invalidRange }
+        guard memchr(data, 0, count) == nil, let text = String(validating: bytes, as: UTF8.self) else { throw .invalidRange }
         return text
     }
 }

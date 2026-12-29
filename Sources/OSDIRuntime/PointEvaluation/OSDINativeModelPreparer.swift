@@ -24,8 +24,9 @@ public struct OSDINativeModelPreparer: OSDIModelPreparing {
         }
         guard let evaluator else { throw .invalidRange }
         do {
-            let snapshot = try lease.withNativeLibrary { handle throws(OSDIError) in
-                try OSDIMetadataSnapshot(library: handle, evaluator: evaluator, descriptor: descriptor, limits: options.limits)
+            let snapshot = try lease.withParameterCatalog(maximumStringBytes: options.limits.maximumStringBytes) { handle, catalog throws(OSDIError) in
+                try OSDIMetadataSnapshot(library: handle, evaluator: evaluator, descriptor: descriptor,
+                    catalog: catalog, limits: options.limits)
             }
             return OSDIPreparedModel(handle: evaluator, lease: consume lease, topology: snapshot.topology,
                 jacobianEntries: snapshot.jacobianEntries, noiseSources: snapshot.noiseSources,

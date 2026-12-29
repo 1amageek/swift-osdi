@@ -27,13 +27,45 @@ source open -> bounded pages to private file -> successful termination
 shared owner Mutex -> open/closing/closed/close-failed + lease count
 ```
 
+### Kept copies
+
+`OSDIStagedCopyRetention` selects the lifetime of the private file. `.untilClose`
+is the default. `.kept` leaves one file for each content identity, because macOS
+checks a new native file at its first load, and that check costs more than the rest
+of the load.
+
+```text
+source session -> all pages read, final receipt matches the requested ID
+  -> <parent>/osdi-sha256-<digest>.osdi exists?
+       no  -> private staging as above -> link(2) under the kept name
+              (another process was first -> use its file) -> remove private directory
+       yes -> write nothing
+  -> admit the kept file: regular file, owned by this user, no write permission,
+     size and SHA256 equal to the requested ID -> COSDI open
+```
+
+| Property | Contract |
+|---|---|
+| Source | Read and verified completely at each load, also if a kept file exists |
+| Publication | `link` is atomic and refuses an existing name, so no process sees a partial file |
+| Admission | Runs before each native open; a file that this load just linked was verified as the private file |
+| Refusal | `OSDIKeptCopyError` in `OSDIError.host`, with the path and the reason. The loader never repairs, replaces or bypasses a refused file |
+| Close | Unloads the image and leaves the file. The application can delete the file at any time |
+| Same process | Libraries with one kept file share one native image. The dynamic loader counts the opens, and model and instance storage stay separate |
+| Parent directory | The caller selects a directory that other users cannot change, as for private staging |
+
 ## Contracts and Invariants
 
 The source's observed artifact ID, total materialized bytes and private-file ID must
 match the requested ID. No native constructor runs before these checks. Private files
-are read-only and retained until unload; loading a trusted image does not qualify
+are read-only and retained at least until unload; loading a trusted image does not qualify
 unobserved native dependencies. Native-image pointer values stay inside the owner.
 No global registry or environment variables hold a library/model.
+
+The owner copies the parameter metadata of a descriptor at the first preparation and
+shares these immutable values with later preparations. It records the longest text, so
+a smaller caller limit still refuses. The native reads run outside Mutex; if two
+preparations copy at the same time, the first stored value stays.
 
 ## State, Ownership, and Lifecycle
 
@@ -81,7 +113,7 @@ conforming image is required; arbitrary forged pointers are not safe in-process.
 ## Verification and Change Impact
 
 Test tampered bytes/size, source/read/close failure, native descriptor refusal,
-same-content independent images, active-lease close refusal and source/owner release.
+same-content independent images, kept-file reuse and each refusal, active-lease close refusal and source/owner release.
 Concurrency tests exercise metadata/lease/close access on the same owner. Future
 foreign evaluation must retain a lease and avoid executing callbacks under Mutex.
 

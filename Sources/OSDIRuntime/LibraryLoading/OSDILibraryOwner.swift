@@ -12,15 +12,16 @@ internal final class OSDILibraryOwner: Sendable {
         var leaseCount = 0
     }
     private let state: Mutex<State>
-    private let stagingDirectory: URL
+    private let stagingDirectory: URL?
+    private let parameterCatalogs = Mutex<[Int: OSDIParameterCatalog]>([:])
 
-    private init(handle: sending OpaquePointer, stagingDirectory: URL) {
+    private init(handle: sending OpaquePointer, stagingDirectory: URL?) {
         state = Mutex(State(handle: handle))
         self.stagingDirectory = stagingDirectory
     }
 
     /// Takes ownership on entry, including every metadata rejection path.
-    internal static func publish(handle: sending OpaquePointer, stagingDirectory: URL,
+    internal static func publish(handle: sending OpaquePointer, stagingDirectory: URL?,
                                  reference: ArtifactReference, limits: OSDILoadLimits) throws(OSDIError) -> OSDILibrary {
         do {
             let count = cs_osdi_descriptor_count(handle)
@@ -92,6 +93,21 @@ internal final class OSDILibraryOwner: Sendable {
         }
     }
 
+    /// Returns the parameter metadata of a descriptor, which is the same for all its prepared models.
+    internal func parameterCatalog(descriptor: OSDIDescriptorInfo, handle: OpaquePointer,
+                                   maximumStringBytes: UInt64) throws(OSDIError) -> OSDIParameterCatalog {
+        if let catalog = parameterCatalogs.withLock({ $0[descriptor.index] }) {
+            guard catalog.longestTextByteCount <= maximumStringBytes else { throw .resourceLimit }
+            return catalog
+        }
+        let copied = try OSDIParameterCatalog(library: handle, descriptor: descriptor, maximumStringBytes: maximumStringBytes)
+        return parameterCatalogs.withLock { catalogs in
+            if let first = catalogs[descriptor.index] { return first }
+            catalogs[descriptor.index] = copied
+            return copied
+        }
+    }
+
     internal func releaseLease() {
         state.withLock { state in
             precondition(state.leaseCount > 0, "Unbalanced OSDI storage lease")
@@ -116,7 +132,7 @@ internal final class OSDILibraryOwner: Sendable {
             }
             state.withLock { $0.handle = nil }
         }
-        do { try FileManager.default.removeItem(at: stagingDirectory) }
+        do { if let stagingDirectory { try FileManager.default.removeItem(at: stagingDirectory) } }
         catch {
             state.withLock { $0.lifecycle = .closeFailed }
             throw .host(operation: "remove staging directory", underlying: error)

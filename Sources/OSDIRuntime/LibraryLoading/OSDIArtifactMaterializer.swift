@@ -12,8 +12,8 @@ import Glibc
 internal struct OSDIArtifactMaterializer {
     let parent: URL
 
-    func materialize(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing)
-        async throws(OSDIError) -> URL {
+    func materialize(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing, retention: OSDIStagedCopyRetention)
+        async throws(OSDIError) -> OSDIStagedImage {
         guard parent.isFileURL, parent.path.hasPrefix("/"),
               intent.operation == .read, intent.expectedReference.byteCount > 0,
               intent.expectedReference.byteCount <= intent.budget.maximumTotalByteCount else {
@@ -21,13 +21,73 @@ internal struct OSDIArtifactMaterializer {
         }
         guard intent.expectedReference.digest.algorithm == .sha256 else { throw .unsupportedDigest }
         guard !Task.isCancelled else { throw .cancelled }
+        if retention == .kept {
+            let file = parent.appendingPathComponent("osdi-sha256-\(intent.expectedReference.digest.hexadecimalValue).osdi")
+            if try Self.status(of: file) == nil {
+                let directory = try await stage(intent, source: source)
+                try Self.keep(directory, as: file, reference: intent.expectedReference)
+            } else {
+                try await copy(intent, source: source, to: nil)
+                try Self.admitKept(file, reference: intent.expectedReference)
+            }
+            return OSDIStagedImage(file: file, removableDirectory: nil)
+        }
+        let directory = try await stage(intent, source: source)
+        return OSDIStagedImage(file: directory.appendingPathComponent(Self.fileName), removableDirectory: directory)
+    }
+
+    static let fileName = "model.osdi"
+
+    /// Gives the verified private file its kept name and removes the private directory.
+    private static func keep(_ directory: URL, as file: URL, reference: ArtifactReference) throws(OSDIError) {
+        let staged = directory.appendingPathComponent(fileName)
+        let code = staged.path.withCString { from in file.path.withCString { to in link(from, to) == 0 ? 0 : errno } }
+        var failure: OSDIError?
+        if code == EEXIST {
+            do { try admitKept(file, reference: reference) } catch { failure = error }
+        } else if code != 0 {
+            failure = .io(operation: "keepStagedFile", code: code)
+        }
+        do { try FileManager.default.removeItem(at: directory) }
+        catch { failure = combine(failure, .host(operation: "removePrivateDirectory", underlying: error)) }
+        if let failure { throw failure }
+    }
+
+    /// Verifies a file that an earlier load kept, without changing it.
+    private static func admitKept(_ file: URL, reference: ArtifactReference) throws(OSDIError) {
+        func refuse(_ reason: OSDIKeptCopyError.Reason) -> OSDIError {
+            .host(operation: "admitKeptCopy", underlying: OSDIKeptCopyError(path: file.path, reason: reason))
+        }
+        guard let status = try status(of: file) else { throw .io(operation: "inspectKeptCopy", code: ENOENT) }
+        guard status.st_mode & S_IFMT == S_IFREG else { throw refuse(.notRegularFile) }
+        guard status.st_uid == geteuid() else { throw refuse(.ownedByAnotherUser) }
+        guard status.st_mode & 0o222 == 0 else { throw refuse(.writable) }
+        guard UInt64(exactly: status.st_size) == reference.byteCount else { throw refuse(.contentMismatch) }
+        do { try verify(file, reference: reference) }
+        catch {
+            if case .identityMismatch = error { throw refuse(.contentMismatch) }
+            throw error
+        }
+    }
+
+    /// Returns the status of the item itself, or `nil` if the name does not exist.
+    private static func status(of file: URL) throws(OSDIError) -> stat? {
+        var status = stat()
+        let code = file.path.withCString { lstat($0, &status) == 0 ? 0 : errno }
+        if code == ENOENT { return nil }
+        guard code == 0 else { throw .io(operation: "inspectKeptCopy", code: code) }
+        return status
+    }
+
+    /// Writes the verified artifact to a new private directory, which the caller removes.
+    func stage(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing) async throws(OSDIError) -> URL {
         let directory = parent.appendingPathComponent("osdi-" + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                 attributes: [.posixPermissions: 0o700])
         } catch { throw .host(operation: "createPrivateDirectory", underlying: error) }
         do {
-            try await copy(intent, source: source, to: directory.appendingPathComponent("model.osdi"))
+            try await copy(intent, source: source, to: directory.appendingPathComponent(Self.fileName))
             return directory
         } catch {
             let primary = Self.issue(error, operation: "materialize")
@@ -38,7 +98,8 @@ internal struct OSDIArtifactMaterializer {
         }
     }
 
-    private func copy(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing, to output: URL)
+    /// Reads and verifies the complete source. Writes it to `output` if there is one.
+    private func copy(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing, to output: URL?)
         async throws(OSDIError) {
         let session: any ArtifactReadSession
         do { session = try await source.open(intent) }
@@ -48,8 +109,10 @@ internal struct OSDIArtifactMaterializer {
         var offset: UInt64 = 0
         var pages: UInt64 = 0
         do {
-            descriptor = output.path.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600) }
-            guard descriptor >= 0 else { throw OSDIError.io(operation: "openStagedFile", code: errno) }
+            if let output {
+                descriptor = output.path.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600) }
+                guard descriptor >= 0 else { throw OSDIError.io(operation: "openStagedFile", code: errno) }
+            }
             while true {
                 guard !Task.isCancelled else { throw OSDIError.cancelled }
                 let request = try ArtifactReadPageRequest(offset: offset,
@@ -63,7 +126,7 @@ internal struct OSDIArtifactMaterializer {
                       end <= intent.expectedReference.byteCount else { throw OSDIError.identityMismatch }
                 try page.bytes.withUnsafeBytes { bytes in
                     guard UInt64(bytes.count) == page.bytes.byteCount else { throw OSDIError.identityMismatch }
-                    try Self.write(bytes, to: descriptor)
+                    if output != nil { try Self.write(bytes, to: descriptor) }
                 }
                 offset = end
                 if page.completion == .complete {
@@ -89,16 +152,21 @@ internal struct OSDIArtifactMaterializer {
         catch { failure = Self.combine(failure, .artifactClose(error)) }
         if let failure { throw failure }
         guard !Task.isCancelled else { throw .cancelled }
+        guard let output else { return }
         guard output.path.withCString({ chmod($0, 0o500) }) == 0 else {
             throw .io(operation: "protectStagedFile", code: errno)
         }
+        try Self.verify(output, reference: intent.expectedReference)
+    }
+
+    private static func verify(_ file: URL, reference: ArtifactReference) throws(OSDIError) {
         do {
-            let descriptor = intent.expectedReference.descriptor
-            let locator = ArtifactLocator(location: try ArtifactLocation(fileURL: output),
+            let descriptor = reference.descriptor
+            let locator = ArtifactLocator(location: try ArtifactLocation(fileURL: file),
                 role: descriptor.role, kind: descriptor.kind, format: descriptor.format)
             let actual = try LocalArtifactReferencer().reference(locator)
-            guard actual.id == intent.expectedReference.id else { throw OSDIError.identityMismatch }
-        } catch { throw Self.issue(error, operation: "verifyStagedArtifact") }
+            guard actual.id == reference.id else { throw OSDIError.identityMismatch }
+        } catch { throw issue(error, operation: "verifyStagedArtifact") }
     }
 
     private static func write(_ bytes: UnsafeRawBufferPointer, to descriptor: Int32) throws(OSDIError) {

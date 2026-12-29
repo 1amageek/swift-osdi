@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL_NAMES = ('state', 'fatal', 'finish', 'stop', 'diagnostics', 'diagnostic_overflow',
                   'logged_error', 'limiting', 'unknown_flags', 'nonfinite_output',
                   'negative_noise', 'nonfinite_noise', 'time_state_charge', 'no_charge',
-                  'negative_zero_noise')
+                  'negative_zero_noise', 'parameters')
 HEADER_SHA256 = '0f3eeb9ef3c9f0bea9b3c59f34c632555e2367f6e28722e219d8c3f1d655a16f'
 
 

@@ -18,8 +18,12 @@ void (*osdi_log)(void *,const char *,uint32_t)=NULL;
 static OsdiNode nodes[]={{"p","V","A",16,REACTIVE_RESIDUAL_OFFSET,UINT32_MAX,UINT32_MAX,false}};
 static OsdiNatureRef natures[]={{NATREF_NONE,0}};
 static OsdiJacobianEntry jacobian[]={{{0,0},UINT32_MAX,JACOBIAN_ENTRY_RESIST}};
+#if PROTOCOL_MODE == 15
+static char *gain_names[]={"gain","amplification"};
+static OsdiParamOpvar parameters[]={{gain_names,1,"Gain of the transport oracle","1",PARA_TY_REAL|PARA_KIND_MODEL,0}};
+#endif
 static void *access_parameter(void *instance,void *model,uint32_t id,uint32_t flags) {
-    (void)instance;(void)model;(void)id;(void)flags;return NULL;
+    (void)instance;(void)id;(void)flags;return PROTOCOL_MODE==15?model:NULL;
 }
 static void setup_model(void *handle,void *model,OsdiSimParas *paras,OsdiInitInfo *info) {
     (void)handle;(void)model;(void)paras;*info=(OsdiInitInfo){0};
@@ -105,6 +109,9 @@ OsdiDescriptor OSDI_DESCRIPTORS[]={
     {
 #if PROTOCOL_MODE == 10 || PROTOCOL_MODE == 11 || PROTOCOL_MODE == 14
      .num_noise_src=1,.noise_sources=noise_sources,.noise_source_type=noise_types,
+#endif
+#if PROTOCOL_MODE == 15
+     .num_params=1,.param_opvar=parameters,
 #endif
      .name="protocol_transport",.num_nodes=1,.num_terminals=1,.nodes=nodes,
      .num_jacobian_entries=1,.jacobian_entries=jacobian,.collapsed_offset=0,

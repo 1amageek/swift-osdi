@@ -269,6 +269,111 @@ struct OSDIRuntimeTests {
         #expect(try fixtures.lifetime("valid_two") == before)
     }
 
+    @Test
+    func keptCopyServesLaterLoadsAndSharesOneImage() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let before = try fixtures.lifetime("valid_two").count
+        let input = try ArtifactInput(copying: fixtures.library("valid_two"), stagedCopyRetention: .kept)
+        let first = try await input.loader.load(input.intent, source: input.root, limits: limits())
+        let node = try fileNumber(input.keptFile)
+        let second = try await input.loader.load(input.intent, source: input.root, limits: limits())
+        #expect(try fileNumber(input.keptFile) == node)
+        #expect(Array(try fixtures.lifetime("valid_two").dropFirst(before)) == ["load"])
+        do {
+            var one = try first.makeStorage(descriptorIndex: 0)
+            var two = try second.makeStorage(descriptorIndex: 0)
+            one.withModelBytes { $0[0] = 5 }
+            two.withModelBytes { #expect($0[0] == 0) }
+        }
+        try first.close()
+        try exerciseStorage(second)
+        try second.close()
+        #expect(Array(try fixtures.lifetime("valid_two").dropFirst(before)) == ["load", "unload"])
+        let third = try await input.loader.load(input.intent, source: input.root, limits: limits())
+        try third.close()
+        try await input.root.close().wait()
+        #expect(try fileNumber(input.keptFile) == node)
+        let names = try FileManager.default.contentsOfDirectory(atPath: input.loader.stagingParentDirectory.path).sorted()
+        #expect(names == ["input.osdi", input.keptFile.lastPathComponent])
+    }
+
+    @Test
+    func concurrentFirstLoadsKeepOneFile() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let input = try ArtifactInput(copying: fixtures.library("valid_two"), stagedCopyRetention: .kept)
+        let loadLimits = try limits()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    let library = try await input.loader.load(input.intent, source: input.root, limits: loadLimits)
+                    #expect(library.descriptors.count == 2)
+                    try library.close()
+                }
+            }
+            try await group.waitForAll()
+        }
+        try await input.root.close().wait()
+        let names = try FileManager.default.contentsOfDirectory(atPath: input.loader.stagingParentDirectory.path).sorted()
+        #expect(names == ["input.osdi", input.keptFile.lastPathComponent])
+    }
+
+    @Test
+    func changedKeptCopiesAreRefusedAndLeftInPlace() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let before = try fixtures.lifetime("valid_two")
+        let source = try fixtures.library("valid_two")
+        var changed = try Data(contentsOf: source)
+        changed[changed.count - 1] ^= 1
+        for reason in [OSDIKeptCopyError.Reason.contentMismatch, .writable, .notRegularFile] {
+            let input = try ArtifactInput(copying: source, stagedCopyRetention: .kept)
+            let file = input.keptFile
+            switch reason {
+            case .contentMismatch:
+                try changed.write(to: file)
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: file.path)
+            case .writable:
+                try FileManager.default.copyItem(at: input.file, to: file)
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            default:
+                try FileManager.default.createSymbolicLink(at: file, withDestinationURL: input.file)
+            }
+            let node = try fileNumber(file)
+            do {
+                let library = try await input.loader.load(input.intent, source: input.root, limits: limits())
+                try library.close()
+                Issue.record("A changed kept copy was loaded: \(reason)")
+            } catch let error as OSDIError {
+                guard case .host("admitKeptCopy", let cause as OSDIKeptCopyError) = error else { throw error }
+                #expect(cause.reason == reason && cause.path == file.path)
+            }
+            #expect(try fileNumber(file) == node)
+            try await input.root.close().wait()
+        }
+        #expect(try fixtures.lifetime("valid_two") == before)
+    }
+
+    @Test
+    func keptCopyDoesNotReplaceAChangedSource() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let input = try ArtifactInput(copying: fixtures.library("valid_two"), stagedCopyRetention: .kept)
+        try await input.loader.load(input.intent, source: input.root, limits: limits()).close()
+        let before = try fixtures.lifetime("valid_two")
+        var bytes = try Data(contentsOf: input.file)
+        bytes[bytes.count - 1] ^= 1
+        try bytes.write(to: input.file)
+        do {
+            try await input.loader.load(input.intent, source: input.root, limits: limits()).close()
+            Issue.record("A changed source was admitted because of its kept copy")
+        } catch is OSDIError {}
+        try await input.root.close().wait()
+        #expect(try fixtures.lifetime("valid_two") == before)
+    }
+
+    private func fileNumber(_ url: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try #require(attributes[.systemFileNumber] as? UInt64)
+    }
+
     private func exerciseStorage(_ library: OSDILibrary) throws {
         var storage = try library.makeStorage(descriptorIndex: 0)
         #expect(storage.descriptor == library.descriptors[0])
@@ -379,7 +484,13 @@ struct OSDIRuntimeTests {
         let root: ArtifactRootCapability
         let loader: OSDINativeLibraryLoader
 
-        init(copying source: URL) throws {
+        /// Returns the kept file for this input.
+        var keptFile: URL {
+            loader.stagingParentDirectory
+                .appendingPathComponent("osdi-sha256-\(intent.expectedReference.digest.hexadecimalValue).osdi")
+        }
+
+        init(copying source: URL, stagedCopyRetention: OSDIStagedCopyRetention = .untilClose) throws {
             let directory = source.deletingLastPathComponent()
                 .appendingPathComponent("load-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -398,7 +509,7 @@ struct OSDIRuntimeTests {
                 budget: ArtifactAccessBudget(maximumPageByteCount: 4096,
                     maximumTotalByteCount: 16_777_216, maximumPageCount: 4096,
                     maximumWorkUnitCount: 8192, maximumDurationNanoseconds: 5_000_000_000))
-            loader = OSDINativeLibraryLoader(stagingParentDirectory: directory)
+            loader = OSDINativeLibraryLoader(stagingParentDirectory: directory, stagedCopyRetention: stagedCopyRetention)
         }
     }
 

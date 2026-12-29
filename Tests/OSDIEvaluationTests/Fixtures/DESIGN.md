@@ -54,3 +54,4 @@ establish the exact native behavior; source equations alone do not establish suc
 Two protocol variants expose a missing reactive offset and a present offset whose
 Q is absolute time plus explicit previous state with zero voltage derivative. They
 qualify structural metadata transport, not a physical model or solver.
+The `parameters` variant has one real model parameter with an alias, for metadata sharing.
