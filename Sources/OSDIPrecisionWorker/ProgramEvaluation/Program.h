@@ -39,7 +39,9 @@ typedef struct cs_precision_program {
   const uint32_t *map;
   const unsigned char *strings, *setup_strings;
   cs_precision_value *values, *root_values, *stage;
-  uint32_t *owners, *phi_blocks, *fact_index, *model_peers, *input_simulation,
+  /* Indexed by destination. Block owner during validation, then first
+     edge ordinal within that block for all endpoint executions. */
+  uint32_t *owners, *phi_index, *fact_index, *model_peers, *input_simulation,
       *topology, *dense;
   cs_precision_interval *candidate_q;
   /* Version-2-only arena storage; no range allocation changes point admission. */

@@ -21,3 +21,11 @@ Aligned blocks split, merge and reallocate inside one admitted region; exhaustio
 
 ## Verification and Change Impact
 Forced cold and MPFR-internal exhaustion tests establish failure isolation; sanitizer tests cover alignment, splitting/coalescing and copies. Tests: [verification tools](../../../Tools/OSDIPrecisionVerification/DESIGN.md). Changes require the parent contract and affected runtime/compiler boundaries to remain consistent.
+
+Cold phi validation can request a synchronous temporary reservation. A missed
+reservation returns a distinct unavailable result without allocation. A
+successful reservation uses the same aligned first-fit blocks and counters
+as ordinary allocation. Release and coalescing precede return on either
+validation outcome. The visitor cannot retain the pointer, allocate, exit
+nonlocally or reenter the arena. The later phi staging array is at least as
+large and allocated after all cold visits. No request uses this operation.

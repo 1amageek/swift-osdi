@@ -207,3 +207,35 @@ Exact-infinity falsifiers cover both primitive signs, an OPTBARRIER copy, explic
 `DecisionCoverProcessTests.c` uses the actual public C operation and numeric worker for three-way irrational equality, all terminal planes, original box/time binding, stable borrowed addresses, cumulative work/step/guard/copy limits, cancellation, aliases, wrong-operation and undefined-branch refusal. Its actual mode reads the existing header-defined request capture and executes each of the four current source families. `DecisionCoverWireTests.c` falsifies v4 header/version/region/count/overflow/reserved and post-ready immutable suffix fields. `DecisionCoverForgeryWorker.c` runs the real source checker and then deliberately corrupts a response; those mutations are invalid-response evidence only. The public parent must reject pending/missing/duplicated/cyclic/forged-source/cell/provenance/input/counter/nonfinite-leaf packets and an exclusion without a contradictory-edge witness.
 
 `OSDIPrecisionDecisionCoverTests` exercises public protocol existentials, exact binding/full original box, every leaf, source-lease independence, inline cell conversion, scoped address reuse, cumulative refusal, cancel/old-worker no-fallback and retained primary+cleanup causes. `OSDIPrecisionDecisionCoverValueTests` verifies canonical inline integer and limit validation without a process. Numeric profile records `coverWireVersion: 4`, `coverSemantics: source-program-complete-decision-cover-v4` and the explicit cumulative counter policy. This is finite decision coverage and terminal formula authority only; root/nonempty/flow/history/calibration remain unqualified here. Builds/runs are centralized by the parent task with exact source/header/profile/archive hashes and external timeouts.
+
+## Phi verification
+
+Compare unchanged and candidate workers in alternating fresh processes using
+identical inputs and budgets. Capture launch, first and repeated request times
+separately. Compare all returned lanes, statuses and work outside timing.
+Check duplicate and missing definitions, source order, ownership, poisoned
+paths, range transfers and exact minimum ready bytes. Model the finite set
+and staging argument independently before using these behavioral checks.
+
+From this directory use Python 3.12 with assertions enabled. Before and after
+denote absolute paths to static workers built with identical compiler, SDK,
+archives and flags. Keep all generated evidence outside the source tree.
+
+```sh
+timeout 45 java -Xmx384m -cp "$TLA_JAR" tlc2.TLC -workers 1 -metadir "$STATES" -config Phi.cfg Phi.tla
+timeout 120 python3.12 -B verify_phi.py "$BEFORE" "$AFTER"
+timeout 120 python3.12 -B verify_phi.py "$BEFORE" "$SANITIZED"
+timeout 110 python3.12 -B verify_phi.py "$BEFORE" "$AFTER" --benchmark 8192
+timeout 90 python3.12 -B verify_phi.py "$BEFORE" "$AFTER" --scale
+timeout 180 python3.12 -B verify_phi.py "$BEFORE" "$AFTER" --models "$IDENTITY_RECEIPT"
+```
+
+The benchmark argument is the number of destinations with two predecessors.
+Scale exercises only the candidate. Its largest synthetic block has 2,676
+static predecessors, two visited predecessors and 2,294 destinations. It
+requires a 1,200 MiB worker arena plus the program, caller and mapping.
+The optional model comparison consumes the successful four-family receipt
+from verify_constitutive_identities.py. It measures exact point and singleton
+range output bits and work on archived coordinates at 256 bits. It uses
+the test harness minimum of 128 bits. No physical or whole-circuit accuracy
+claim follows from matching workers.

@@ -40,7 +40,7 @@ static void split(cs_precision_block *b, size_t n) {
   b->capacity = n;
   merge(next);
 }
-void *cs_precision_arena_allocate(size_t bytes) {
+static void *reserve(size_t bytes) {
   if (!owner)
     invariant();
   size_t n = aligned(bytes ? bytes : 1);
@@ -57,7 +57,13 @@ void *cs_precision_arena_allocate(size_t bytes) {
       return b + 1;
     }
   }
-  _exit(CS_OSDI_PRECISION_EXIT_ARENA);
+  return NULL;
+}
+void *cs_precision_arena_allocate(size_t bytes) {
+  void *p = reserve(bytes);
+  if (!p)
+    _exit(CS_OSDI_PRECISION_EXIT_ARENA);
+  return p;
 }
 static cs_precision_block *checked(void *p, size_t n) {
   uintptr_t base = (uintptr_t)owner->bytes, value = (uintptr_t)p;
@@ -91,6 +97,15 @@ static void release(void *p, size_t n) {
   merge(b);
   if (b->previous && !b->previous->requested)
     merge(b->previous);
+}
+int cs_precision_arena_visit(size_t bytes, int (*visit)(void *, const void *),
+                             const void *context) {
+  void *p = reserve(bytes);
+  if (!p)
+    return -1;
+  int result = visit(p, context);
+  release(p, bytes);
+  return result;
 }
 static void *resize(void *p, size_t old, size_t bytes) {
   cs_precision_block *b = checked(p, old);
