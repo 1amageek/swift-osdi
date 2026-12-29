@@ -7,7 +7,7 @@
     "platform": "macOS",
     "minimumMajorVersion": 26,
     "architecture": "arm64",
-    "swift": "6.4.0-release",
+    "swift": "6.4.3-release",
     "osdiABI": "0.4"
   },
   "lanes": [

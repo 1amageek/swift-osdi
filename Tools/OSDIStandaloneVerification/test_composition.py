@@ -66,8 +66,8 @@ class CompositionTests(unittest.TestCase):
 
     def test_consumer_version_gate_uses_version_output_and_rejects_other_releases(self):
         for version, accepted in (
-                ('Apple Swift version 6.4 (swift-6.4-RELEASE)', True),
-                ('Swift version 6.4.0 (swift-6.4.0-RELEASE)', True),
+                ('Apple Swift version 6.4.3 (swift-6.4.3-RELEASE)', True),
+                ('Swift version 6.4.0 (swift-6.4.0-RELEASE)', False),
                 ('Swift version 6.4.1 (swift-6.4.1-RELEASE)', False),
                 ('Swift version 6.4 (DEVELOPMENT-SNAPSHOT)', False)):
             with self.subTest(version=version):
@@ -75,7 +75,7 @@ class CompositionTests(unittest.TestCase):
                 execution.run.return_value = version
                 execution.checkout.side_effect = RuntimeError('version admission passed')
                 with self.assertRaisesRegex(RuntimeError,
-                        'version admission passed' if accepted else 'Swift 6.4.0 release'):
+                        'version admission passed' if accepted else 'Swift 6.4.3 release'):
                     consumer.verify(SimpleNamespace(swift=Path('/usr/bin/swift'),
                         source_url='https://example.invalid/source.git', source_revision='0'*40), execution)
                 self.assertEqual(execution.checkout.call_count, 1 if accepted else 0)

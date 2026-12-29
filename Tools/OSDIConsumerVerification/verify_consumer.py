@@ -182,11 +182,9 @@ def verify(args, runner):
     require(platform.system() == 'Darwin' and platform.machine() == 'arm64' and
             int(platform.mac_ver()[0].split('.')[0]) >= 26, 'Requires macOS 26+ arm64')
     swift_version = runner.run([args.swift, '--version'])
-    exact_version = re.search(r'\bSwift version 6\.4\.0(?:\s|\()', swift_version) is not None
-    tagged_release = (re.search(r'\bSwift version 6\.4(?:\s|\()', swift_version) is not None and
-                      'swift-6.4-RELEASE' in swift_version)
-    require((exact_version or tagged_release) and 'DEVELOPMENT' not in swift_version and
-            '-dev' not in swift_version, 'Select the fixed Swift 6.4.0 release toolchain')
+    exact_version = re.search(r'\bSwift version 6\.4\.3(?:\s|\()', swift_version) is not None
+    require(exact_version and 'DEVELOPMENT' not in swift_version and
+            '-dev' not in swift_version, 'Select the fixed Swift 6.4.3 release toolchain')
     source = runner.checkout(args.source_url, args.source_revision, 'source')
     source_manifest = (source / 'Package.swift').read_text()
     foundation_original, foundation_version = foundation_binding(source, args.foundation_revision)

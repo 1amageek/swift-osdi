@@ -13,8 +13,9 @@
   `OSDIKeptCopyError`. The default `.untilClose` removes it as before.
 - Copy the parameter metadata of a descriptor once for each library.
 - Validate phi keys and check transfer coverage of the precision worker in linear time.
+- Verify with the exact Swift 6.4.3 release instead of 6.4.0, in CI and in the release tools.
 - All 2.0.0 declarations and command forms stay source compatible. Dependencies, licenses,
-  the host/toolchain scope and source-only distribution are unchanged. No new model
+  the macOS 26+ arm64 scope and source-only distribution are unchanged. No new model
   qualification is claimed.
 
 ## 2.0.0 — 2026-10-21 — source release candidate

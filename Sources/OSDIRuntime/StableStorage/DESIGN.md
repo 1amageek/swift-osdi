@@ -82,7 +82,7 @@ A nil allocation for a positive count produces
 storage. Errors thrown by a lending callback retain their original type and value.
 The library close gate remains held for the complete storage lifetime.
 
-Qualification is limited to the fixed Swift 6.4.0 RELEASE macOS arm64 host. Native
+Qualification is limited to the fixed Swift 6.4.3 RELEASE macOS arm64 host. Native
 OSDI loading and execution capabilities are not inferred for WASM or Embedded.
 
 ## Verification and Change Impact

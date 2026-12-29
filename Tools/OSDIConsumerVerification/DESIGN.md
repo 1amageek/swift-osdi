@@ -37,9 +37,9 @@ source URL/revision [+ exact source version] + Foundation URL/revision + new scr
 
 ## Contracts and Invariants
 
-Require macOS 26 or later arm64 and the Swift 6.4.0 release. Use `swift` from
-PATH unless `--swift` selects another executable. Check the reported version,
-including Apple's `6.4 (swift-6.4-RELEASE)` format; development toolchains are refused.
+Require macOS 26 or later arm64 and the Swift 6.4.3 release. Use `swift` from
+PATH unless `--swift` selects another executable. Check the reported version;
+other patch versions and development toolchains are refused.
 Both revisions are full Git object identities. The runtime Foundation declaration,
 its tracked `Package.resolved` entry and the expected Foundation revision must
 agree. For an exact Foundation version, the resolved version and tag commit must

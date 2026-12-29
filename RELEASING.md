@@ -17,7 +17,7 @@ exact source + stable dependency version/resolved commit + license approval
 
 | Item | Required scope |
 |---|---|
-| Host/toolchain | macOS 26+, arm64, exact Swift 6.4.0 release and recorded SDK/Clang |
+| Host/toolchain | macOS 26+, arm64, exact Swift 6.4.3 release and recorded SDK/Clang |
 | ABI | OSDI 0.4, trusted thin Mach-O native libraries |
 | Ordinary API | Exact artifact admission, lifecycle, setup, explicit-context point F/Q/G/C and candidate state/noise/timestep facts |
 | Precision | Explicit point v1, smooth box v2, guard/chart v3, complete source decision cover v4 and conditional source-linear identity v5; exact program/setup/topology, worker, semantic and numeric bindings |

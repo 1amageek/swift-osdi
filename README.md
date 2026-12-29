@@ -18,7 +18,7 @@ ArtifactAccessing + exact identity + caller budgets -> OSDIRuntime -> COSDI
 
 ## Supported scope
 
-The executable profile is **macOS 26 or later, Apple arm64, Swift 6.4.0 release**,
+The executable profile is **macOS 26 or later, Apple arm64, Swift 6.4.3 release**,
 and thin Mach-O OSDI 0.4 libraries. Native model artifacts and process workers are
 not WASM or Embedded artifacts. Portable contract values do not imply a portable
 native runtime.
@@ -92,7 +92,7 @@ Existing 1.x tags remain unchanged.
 
 ## Build from a standalone checkout
 
-Requires Swift 6.4.0 and an Xcode/macOS SDK supporting macOS 26.
+Requires Swift 6.4.3 and an Xcode/macOS SDK supporting macOS 26.
 Use the default `swift` executable.
 
 The source-only release target is **2.1.0**. It adds shared images, sparse Jacobians and

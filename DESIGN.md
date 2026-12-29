@@ -70,7 +70,7 @@ runtime. Swift owns artifact acquisition, scoped lifetimes, typed failures and t
 consumer API. An external compiler owns model generation; consumers such as
 CoreSpice own equations, circuit solving, integration and accepted histories. None
 is a runtime build dependency or a required sibling checkout. The supported native
-release profile is macOS 26+ arm64, exact Swift 6.4.0 release and the pinned OSDI
+release profile is macOS 26+ arm64, exact Swift 6.4.3 release and the pinned OSDI
 0.4 header. Compiler/model qualification requires separately exact-bound fixtures.
 Native images are not WASM/Embedded artifacts.
 
@@ -246,7 +246,7 @@ state is not dependency input. The commit is not available from the canonical
 remote at verification time. This mirror supplies availability, preserves the
 semantic revision and is not an edited/path dependency or a publication, release
 or portable release configuration. Verification is native
-macOS arm64 with the fixed Swift 6.4.0 toolchain and qualified full-residual compiler,
+macOS arm64 with the fixed Swift 6.4.3 toolchain and qualified full-residual compiler,
 artifact and original compiler receipt; it does not qualify WASM or Embedded.
 The historical S3 integration ledger was maintained by the consuming system;
 [PROGRESS.md](PROGRESS.md) is this package task's sole ledger. Historical consuming

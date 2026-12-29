@@ -252,11 +252,9 @@ def main():
                'commands': commands}
     try:
         version = execute([swift, '--version'], output, 'swift-version', 30, environment, commands)
-        exact_version = re.search(r'\bSwift version 6\.4\.0(?:\s|\()', version) is not None
-        tagged_release = (re.search(r'\bSwift version 6\.4(?:\s|\()', version) is not None
-                          and 'swift-6.4-RELEASE' in version)
-        if not (exact_version or tagged_release) or 'DEVELOPMENT' in version:
-            raise RuntimeError('Select the fixed Swift 6.4.0 release toolchain')
+        exact_version = re.search(r'\bSwift version 6\.4\.3(?:\s|\()', version) is not None
+        if not exact_version or 'DEVELOPMENT' in version:
+            raise RuntimeError('Select the fixed Swift 6.4.3 release toolchain')
         receipt['swift'] = {'path': str(swift), 'resolvedPath': str(resolved_swift),
                             'sha256': digest(resolved_swift), 'version': version}
         receipt['clang'] = {'path': str(clang), 'resolvedPath': str(resolved_clang),

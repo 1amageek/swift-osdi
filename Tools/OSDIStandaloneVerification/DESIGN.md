@@ -4,7 +4,7 @@
 
 Parent: [swift-osdi](../../DESIGN.md). Own deterministic native test preparation
 and the bounded test runner from an independent clone. The supported execution
-profile is macOS 26+ arm64, Swift 6.4.0 and the pinned OSDI 0.4 header.
+profile is macOS 26+ arm64, Swift 6.4.3 and the pinned OSDI 0.4 header.
 
 ## Responsibilities and Boundaries
 
@@ -69,7 +69,7 @@ The existing SwiftPM worker product can cause a full `swift test` build to requi
 installed GMP/MPFR headers and libraries, even when numeric tests are unselected.
 The runner installs no dependencies and uses `swift` from PATH by default.
 `--swift` optionally selects another executable. Admission checks the reported
-Swift 6.4.0 release version, including Apple's `6.4 (swift-6.4-RELEASE)` format;
+Swift 6.4.3 release version;
 development snapshots and other patch versions fail admission.
 Each invocation selects one macOS SDK: an explicit valid `SDKROOT`, otherwise the
 bounded `xcrun --sdk macosx --show-sdk-path` result. It records the resolved path
