@@ -115,6 +115,26 @@ operations are synchronous. Cancellation is checked between bounded pages and
 before native loading. In-process dlopen cannot be force-cancelled. A trusted
 conforming image is required; arbitrary forged pointers are not safe in-process.
 
+## Independent staged image verification
+
+Create a single private directory under the selected parent with one exclusive
+`mkdir` requesting owner-only access. Retain the existing host failure and
+operation name, and remove only directories that this call created. Check the
+directory's permissions during a live load and its removal on close.
+
+Complete the original bounded reader, terminal receipt, close and protection.
+Then open one private read-only descriptor without following links. Check
+regular file, size, owner and protection. Match device, inode, modification
+time, size and protection across the descriptor and the final path. The
+caller still controls the parent directory.
+
+The existing Foundation SHA-256 session receives one initialized byte array
+of at most 1 MiB, borrowed only after each chunk is complete. Lend the unread
+suffix to POSIX read, retry EINTR, accumulate short reads, reject early EOF and
+poll cancellation between chunks. Compare the digest and byte count, close
+once and preserve both errors on joint failure. No buffer or descriptor crosses
+a task boundary. Only a successful verification and close authorize native open.
+
 ## Verification and Change Impact
 
 Test tampered bytes/size, source/read/close failure, native descriptor refusal,

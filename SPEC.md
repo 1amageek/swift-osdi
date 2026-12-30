@@ -137,6 +137,10 @@ The model owns the time of its callbacks. The SDK owns the time that it adds to 
 - **PRF-2** Repeated evaluation allocates no heap memory.
 - **PRF-3** Not requesting an option costs nothing measurable: the result of PRF-1 holds
   with every option present in the API and none requested.
+- **PRF-4** Reduce the cost of independently verifying a first private copy
+  on each family. Require exact bytes, final source receipt, successful close,
+  bounded reads, cancellation and a stable file before native open. Measure
+  verifier cost and first load separately. Never count reuse as a first load.
 
 One run of 2.1.0 on 2026-12-30 added 145 ns (BULK), 155 ns (CMG), 55 ns (IMG) and 98 ns
 (SOI). The host was not quiet, so these numbers only motivate the target. The receipt of a
@@ -195,6 +199,7 @@ row, or if a named test or tool does not exist.
 | PRF-1 | `verify_performance.py` |
 | PRF-2 | `verify_performance.py` |
 | PRF-3 | `verify_performance.py` |
+| PRF-4 | `stagedVerificationCoversEveryByteAndCancellation`, `artifactDigestTamperFailsBeforeNativeConstructor`, `changedKeptCopiesAreRefusedAndLeftInPlace`, `compare_preparation.py` |
 | PRE-1 | `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `verify_families.py` |
 | PRE-2 | `laterModelsShareParameterMetadataAndKeepTheirOwnLimits`, `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `explicitPreviousStateProducesCandidateWithoutImplicitAcceptance` |
 | PRE-3 | `compare_preparation.py`, `verify_performance.py` |

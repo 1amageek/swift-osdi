@@ -270,6 +270,32 @@ struct OSDIRuntimeTests {
     }
 
     @Test
+    func privateDirectoryBelongsToOneLoadAndRequiresAnExistingParent() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let input = try ArtifactInput(copying: fixtures.library("valid_two"))
+        let parent = input.loader.stagingParentDirectory
+        let absent = parent.appendingPathComponent("absent", isDirectory: true)
+        let missingParent = OSDINativeLibraryLoader(stagingParentDirectory: absent)
+        let loadLimits = try limits()
+        do {
+            let unexpected = try await missingParent.load(input.intent, source: input.root, limits: loadLimits)
+            try unexpected.close()
+            Issue.record("Created an unrequested parent")
+        } catch OSDIError.host("createPrivateDirectory", _) {}
+        let library = try await input.loader.load(input.intent, source: input.root, limits: loadLimits)
+        let files = FileManager.default
+        let names = try files.contentsOfDirectory(atPath: parent.path)
+        let staged = names.filter { $0.hasPrefix("osdi-") }
+        #expect(staged.count == 1)
+        let directory = parent.appendingPathComponent(try #require(staged.first))
+        let attributes = try files.attributesOfItem(atPath: directory.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
+        try library.close()
+        try await input.root.close().wait()
+        #expect(try files.contentsOfDirectory(atPath: parent.path) == ["input.osdi"])
+    }
+
+    @Test
     func keptCopyServesLaterLoadsAndSharesOneImage() async throws {
         let fixtures = try await OSDIFixtureCache.shared.fixtures()
         let before = try fixtures.lifetime("valid_two").count

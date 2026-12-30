@@ -63,7 +63,7 @@ internal struct OSDIArtifactMaterializer {
         guard status.st_uid == geteuid() else { throw refuse(.ownedByAnotherUser) }
         guard status.st_mode & 0o222 == 0 else { throw refuse(.writable) }
         guard UInt64(exactly: status.st_size) == reference.byteCount else { throw refuse(.contentMismatch) }
-        do { try verify(file, reference: reference) }
+        do { try OSDIStagedImageVerifier.verify(file, reference: reference) }
         catch {
             if case .identityMismatch = error { throw refuse(.contentMismatch) }
             throw error
@@ -82,10 +82,13 @@ internal struct OSDIArtifactMaterializer {
     /// Writes the verified artifact to a new private directory, which the caller removes.
     func stage(_ intent: ArtifactAccessIntent, source: any ArtifactAccessing) async throws(OSDIError) -> URL {
         let directory = parent.appendingPathComponent("osdi-" + UUID().uuidString, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                attributes: [.posixPermissions: 0o700])
-        } catch { throw .host(operation: "createPrivateDirectory", underlying: error) }
+        let path = directory.path
+        guard !path.utf8.contains(0) else { throw .invalidRange }
+        let code = path.withCString { mkdir($0, 0o700) == 0 ? 0 : errno }
+        guard code == 0 else {
+            let cause = NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: path])
+            throw .host(operation: "createPrivateDirectory", underlying: cause)
+        }
         do {
             try await copy(intent, source: source, to: directory.appendingPathComponent(Self.fileName))
             return directory
@@ -156,17 +159,7 @@ internal struct OSDIArtifactMaterializer {
         guard output.path.withCString({ chmod($0, 0o500) }) == 0 else {
             throw .io(operation: "protectStagedFile", code: errno)
         }
-        try Self.verify(output, reference: intent.expectedReference)
-    }
-
-    private static func verify(_ file: URL, reference: ArtifactReference) throws(OSDIError) {
-        do {
-            let descriptor = reference.descriptor
-            let locator = ArtifactLocator(location: try ArtifactLocation(fileURL: file),
-                role: descriptor.role, kind: descriptor.kind, format: descriptor.format)
-            let actual = try LocalArtifactReferencer().reference(locator)
-            guard actual.id == reference.id else { throw OSDIError.identityMismatch }
-        } catch { throw issue(error, operation: "verifyStagedArtifact") }
+        try OSDIStagedImageVerifier.verify(output, reference: intent.expectedReference)
     }
 
     private static func write(_ bytes: UnsafeRawBufferPointer, to descriptor: Int32) throws(OSDIError) {
