@@ -64,7 +64,7 @@ static int32_t issue(cs_osdi_evaluator *e, cs_osdi_error *error, int32_t code,
 }
 /* Zero times a finite value is zero, and zero times any other value is NaN, which every later sum
  * keeps. Eight independent sums let the processor test several values at once, without a branch for
- * each. The Jacobian has the most values, and this test took half of the time that the SDK adds. */
+ * each. The Jacobian has the most values, so its test is a large part of the time that the SDK adds. */
 static int all_finite(const double *values, uint64_t count) {
     double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0;
     uint64_t i = 0;

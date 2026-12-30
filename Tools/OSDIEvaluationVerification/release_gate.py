@@ -7,7 +7,9 @@ from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -20,10 +22,21 @@ FAMILIES = ['bsim', 'cmg', 'img', 'soi101']
 
 
 def command(label, arguments, output, seconds, cwd=ROOT):
-    """Run one command, keep its complete output, and fail the gate if it fails."""
+    """Run one command, keep its complete output, and fail the gate if it fails.
+
+    A timeout or an interruption ends the whole process group."""
     with open(output / f'{label}.log', 'w') as log:
-        code = subprocess.run([str(item) for item in arguments], stdout=log, stderr=subprocess.STDOUT,
-                              cwd=cwd, timeout=seconds).returncode
+        process = subprocess.Popen([str(item) for item in arguments], stdout=log, stderr=subprocess.STDOUT,
+                                   cwd=cwd, start_new_session=True)
+        try:
+            code = process.wait(timeout=seconds)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
+            raise
     require(code == 0, f'{label} failed with status {code}: {output / label}.log')
 
 

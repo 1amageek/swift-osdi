@@ -155,11 +155,11 @@ it is. `delay(at:)` returns seconds. Preparation of a model with delays requires
 
 ### Cost of one evaluation
 
-The finite test of the Jacobian took half of the time that the SDK adds. It now multiplies
-each value by zero and keeps eight independent sums. Two other changes made evaluation
-slower and are not used: a test of the exponent bits, and leaving out the initialization of
-the result and error records. Cached residual addresses and removal of the Mutex changed
-nothing measurable. [verify_performance.py](../../../Tools/OSDIPerformanceVerification/verify_performance.py)
+The finite tests took about half of the time that the SDK adds. The test of the Jacobian now
+multiplies each value by zero and keeps eight independent sums, which saved 16 to 32 ns for
+the four families. A test of the exponent bits, and an error record inside the evaluator
+that only a failure reads, made evaluation slower and are not used. Cached residual
+addresses and removal of the Mutex changed nothing measurable. [verify_performance.py](../../../Tools/OSDIPerformanceVerification/verify_performance.py)
 owns the current numbers.
 
 Cold metadata snapshots validate the node-info presence bit and copy it into

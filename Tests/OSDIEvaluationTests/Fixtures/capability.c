@@ -160,7 +160,8 @@ static void load_jacobian(void *instance_, void *model) {
 static void load_reactive(void *instance_, void *model, double alpha) {
     (void)model; Instance *instance = instance_;
 #if CAPABILITY_MODE == 3
-    load_wide(instance->wide_reactive, instance->fault < 0 ? instance->fault + 10 : instance->fault - 10); return;
+    int32_t fault = instance->fault;
+    load_wide(instance->wide_reactive, fault > 10 ? fault - 10 : fault < -10 ? fault + 10 : 0); return;
 #endif
     *instance->reactive += 3 * alpha;
 }
