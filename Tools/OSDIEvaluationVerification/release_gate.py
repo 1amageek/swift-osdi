@@ -118,5 +118,6 @@ if __name__ == '__main__':
     for name, purpose in [('--manifest', 'the manifest of the four compiled families'),
                           ('--compiler', 'the pinned OpenVAF-Reloaded program'), ('--swift', 'the pinned Swift program'),
                           ('--scratch', 'the directory for reusable builds'), ('--output', 'a new directory for the evidence')]:
-        parser.add_argument(name, type=lambda value: Path(value).resolve(), required=True, help=purpose)
+        # The Swift driver selects its tool from the name of the link, so the links stay unresolved.
+        parser.add_argument(name, type=lambda value: Path(value).absolute(), required=True, help=purpose)
     main(parser.parse_args())
