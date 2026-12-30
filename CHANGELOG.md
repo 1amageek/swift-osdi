@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0 — unreleased
+## 3.0.0 — 2026-12-30 — source release candidate
 
 - Support every capability of OSDI 0.4. [SPEC.md](SPEC.md) lists the requirements, and
   `Sources/COSDI/ABI/Coverage.json` classifies every item of the header.

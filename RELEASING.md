@@ -1,8 +1,7 @@
 # Source release procedure
 
-The next source release is **3.0.0**. It has no date and is not published. This
-document describes admission and manual publication; prepared version metadata
-does not mean a tag or release has been published.
+The current source release is **3.0.0**. This document describes admission and manual
+publication; prepared version metadata does not mean a tag or release has been published.
 
 ```text
 exact source + stable dependency version/resolved commit + license approval

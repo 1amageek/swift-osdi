@@ -116,7 +116,7 @@ Existing 1.x tags remain unchanged.
 Requires Swift 6.4.3 and an Xcode/macOS SDK supporting macOS 26.
 Use the default `swift` executable.
 
-The source-only release target is **3.0.0**, which is not released. It supports every
+The source-only release target is **3.0.0**. It supports every
 capability of OSDI 0.4; see the [changelog](CHANGELOG.md). Release admission verifies the canonical
 public `exact: "3.0.0"` consumer, API/CLI persistence and precision worker binding.
 
