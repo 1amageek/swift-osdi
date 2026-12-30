@@ -1,5 +1,13 @@
 # Point Evaluation
 
+The exclusive evaluation call keeps the existing local native diagnostic
+record. COSDI fills it completely on failure, including input refusals.
+Swift copies the issue only on failure. An explicit temporary buffer scope
+required a heap allocation on the supported toolchain and is excluded.
+The C output remains zero on failure. The nonescaping view borrows only the
+existing session-owned buffers. Neither the session nor a callback holds the
+temporary diagnostic address. The model handle stays under its original Mutex.
+
 ## Purpose and Scope
 
 Parent: [OSDIRuntime](../DESIGN.md). No children. Own synchronous prepared point

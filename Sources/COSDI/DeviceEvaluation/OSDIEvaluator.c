@@ -3,6 +3,9 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 typedef struct cs_block { struct cs_block *next; max_align_t alignment; } cs_block;
 struct cs_osdi_evaluator {
@@ -59,20 +62,27 @@ static int32_t issue(cs_osdi_evaluator *e, cs_osdi_error *error, int32_t code,
     }
     return code;
 }
-/* Zero times a finite value is zero, and zero times any other value is NaN, which every later sum
- * keeps. Eight independent sums let the processor test several values at once, without a branch for
- * each. The Jacobian has the most values, so its test is a large part of the time that the SDK adds. */
-static int all_finite(const double *values, uint64_t count) {
-    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0;
+/* The evaluator owns two initialized arrays of count doubles. Full vector
+ * loads borrow only in-range lanes. Shifting out the sign leaves infinities
+ * and all NaN payloads at or above the unsigned threshold. */
+#if defined(__aarch64__)
+static inline uint64x2_t nonfinite_pair(const double *values) {
+    uint64x2_t bits = vreinterpretq_u64_f64(vld1q_f64(values));
+    return vcgeq_u64(vshlq_n_u64(bits, 1), vdupq_n_u64(UINT64_C(0xffe0000000000000)));
+}
+#endif
+static inline int finite_jacobian(const double *g, const double *c, uint64_t count) {
     uint64_t i = 0;
-#pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
-    for (; count - i >= 8; i += 8) {
-        a += values[i] * 0.0; b += values[i + 1] * 0.0; c += values[i + 2] * 0.0; d += values[i + 3] * 0.0;
-        e += values[i + 4] * 0.0; f += values[i + 5] * 0.0; g += values[i + 6] * 0.0; h += values[i + 7] * 0.0;
+#if defined(__aarch64__)
+    uint64x2_t first = vdupq_n_u64(0), second = vdupq_n_u64(0);
+    for (; count - i >= 4; i += 4) {
+        first = vorrq_u64(first, vorrq_u64(nonfinite_pair(g + i), nonfinite_pair(c + i)));
+        second = vorrq_u64(second, vorrq_u64(nonfinite_pair(g + i + 2), nonfinite_pair(c + i + 2)));
     }
-#pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
-    for (; i < count; ++i) a += values[i] * 0.0;
-    return ((a + b) + (c + d)) + ((e + f) + (g + h)) == 0;
+    if (vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(first, second)))) return 0;
+#endif
+    for (; i < count; ++i) if (!isfinite(g[i]) || !isfinite(c[i])) return 0;
+    return 1;
 }
 static cs_osdi_string_view view(const char *string) {
     return (cs_osdi_string_view){string, string ? (uint64_t)strlen(string) : 0};
@@ -515,12 +525,10 @@ static int32_t validate_noise_laws(cs_osdi_evaluator *e, cs_osdi_error *error) {
     return 0;
 }
 
-int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
+static int32_t evaluate_point(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
                                  const double *active, uint64_t active_count,
                                  const double *previous, uint64_t state_count,
                                  cs_osdi_result_view *out, cs_osdi_error *error) {
-    if (out) memset(out, 0, sizeof(*out));
-    if (error) memset(error, 0, sizeof(*error));
     if (e) {
         e->model_flags = 0;
         e->operating_point_ready = 0; e->noise_ready = 0;
@@ -581,7 +589,7 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         e->q[i] = node->react_residual_off == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + node->react_residual_off);
         if (!isfinite(e->f[i]) || !isfinite(e->q[i])) return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "residual", "Native residual or charge is nonfinite");
     }
-    if (!all_finite(e->jacobian_g, jacobian_count) || !all_finite(e->jacobian_c, jacobian_count))
+    if (!finite_jacobian(e->jacobian_g, e->jacobian_c, jacobian_count))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "jacobian", "Native raw Jacobian is nonfinite");
     if (context->limiting) for (uint32_t i = 0; i < d->num_nodes; ++i) {
         const OsdiNode *node = d->nodes + i;
@@ -626,6 +634,14 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         .delay_count=d->absdelay_count, .delays=e->delays,
         .jacobian_count=jacobian_count, .jacobian_g=e->jacobian_g, .jacobian_c=e->jacobian_c};
     return 0;
+}
+int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
+                                 const double *active, uint64_t active_count,
+                                 const double *previous, uint64_t state_count,
+                                 cs_osdi_result_view *out, cs_osdi_error *error) {
+    int32_t status = evaluate_point(e, context, active, active_count, previous, state_count, out, error);
+    if (status && out) memset(out, 0, sizeof(*out));
+    return status;
 }
 int32_t cs_osdi_node_info(const cs_osdi_library *library, uint32_t descriptor, uint32_t node,
                           cs_osdi_node_info_record *out, cs_osdi_error *error) {

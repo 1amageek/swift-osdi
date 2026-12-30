@@ -322,7 +322,7 @@ int32_t cs_osdi_evaluator_operating_point(cs_osdi_evaluator *evaluator, uint32_t
 int32_t cs_osdi_evaluator_noise_parameters(cs_osdi_evaluator *evaluator, uint32_t source,
                                           double *out_power, double *out_exponent, cs_osdi_error *error);
 /* Always loads F, Q, G and C. Views expire on the next evaluation or destruction.
- * Failure clears the output view. */
+ * Failure clears the output view and initializes error. Success does not write error. */
 int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *evaluator,
                                 const cs_osdi_evaluation_context *context,
                                 const double *active_values, uint64_t active_count,

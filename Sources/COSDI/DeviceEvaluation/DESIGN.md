@@ -1,5 +1,20 @@
 # Native Device Evaluation
 
+## Repeated point admission
+
+Each call owns an output and diagnostic record. The bridge initializes a
+complete result on success. Failure initializes the diagnostic and clears the
+view. Swift reads only the record selected by status. Stack pointers do not
+escape. All state channels remain explicit.
+
+Classify binary64 exponent bits for every Jacobian entry. Read only complete
+vector groups from both G and C. Each has the prepared length and is owned by
+the current evaluator. Reduce the nonfinite masks and check all remaining
+elements using the same scalar rule. Preserve input bits, failure code, field
+and ordering relative to other channels. Require no fast math, padding, new
+allocation or omitted channel. Prove the exponent and partition laws before
+implementation. Exercise first, last, interior and tail failures in both arrays.
+
 ## Purpose and Scope
 
 DeviceEvaluation is a child of [COSDI](../DESIGN.md), with no children. It owns one
