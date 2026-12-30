@@ -10,7 +10,7 @@ import signal
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-CAPABILITY_NAMES = ('capability', 'negative_delay', 'setup_finish')
+CAPABILITY_NAMES = ('capability', 'negative_delay', 'setup_finish', 'nonfinite_jacobian')
 PROTOCOL_NAMES = ('state', 'fatal', 'finish', 'stop', 'diagnostics', 'diagnostic_overflow',
                   'logged_error', 'limiting', 'unknown_flags', 'nonfinite_output',
                   'negative_noise', 'nonfinite_noise', 'time_state_charge', 'no_charge',

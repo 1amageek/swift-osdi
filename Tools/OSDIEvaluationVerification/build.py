@@ -173,7 +173,7 @@ def build(args):
                       'time_state_charge', 'no_charge', 'negative_zero_noise', 'parameters']
     recipes = [('protocol.c', 'PROTOCOL', mode, name) for mode, name in enumerate(protocol_names)]
     recipes += [('capability.c', 'CAPABILITY', mode, name)
-                for mode, name in enumerate(['capability', 'negative_delay', 'setup_finish'])]
+                for mode, name in enumerate(['capability', 'negative_delay', 'setup_finish', 'nonfinite_jacobian'])]
     for source, prefix, mode, name in recipes:
         destination = output/('protocol-'+name+'.dylib')
         run([clang, '-std=c11', '-Wall', '-Wextra', '-Werror', '-dynamiclib', '-I', here,

@@ -295,6 +295,24 @@ struct OSDICapabilityTests {
         }
     }
 
+    /// The values are tested in groups of eight, so nine positions cover a group and its rest.
+    @Test func everyNonfiniteJacobianPositionIsRefused() async throws {
+        try await withModel("nonfinite_jacobian") { model, _ in
+            let count = model.jacobianEntries.count
+            #expect(count == 9)
+            for position in 1...count {
+                for selected in [position, position + 10] {
+                    for sign in [1.0, -1.0] {
+                        try expectNative(19, containing: "Jacobian") { _ = try evaluate(&model, [1, 0, sign * Double(selected)]) }
+                    }
+                }
+            }
+            // Finite values near the largest number are accepted after the refusals.
+            let accepted = try evaluate(&model, [1, 0, 0])
+            #expect(accepted.f[0] == 2)
+        }
+    }
+
     // MARK: Simulation control
 
     @Test func finishAndStopKeepTheResult() async throws {

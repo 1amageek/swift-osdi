@@ -8,7 +8,7 @@ enum ProtocolFixturePreparation {
                  "logged_error", "limiting", "unknown_flags", "nonfinite_output", "negative_noise",
                  "nonfinite_noise", "time_state_charge", "no_charge", "negative_zero_noise", "parameters"]
     /// The complete-model fixtures in the order of their `CAPABILITY_MODE`.
-    static let capabilityNames = ["capability", "negative_delay", "setup_finish"]
+    static let capabilityNames = ["capability", "negative_delay", "setup_finish", "nonfinite_jacobian"]
 
     static func prepare(root: URL) async throws -> ProtocolFixtureManifest {
         let libraryNames = names + capabilityNames

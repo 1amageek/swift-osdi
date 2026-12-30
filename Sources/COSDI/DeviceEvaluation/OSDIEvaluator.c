@@ -62,6 +62,21 @@ static int32_t issue(cs_osdi_evaluator *e, cs_osdi_error *error, int32_t code,
     }
     return code;
 }
+/* Zero times a finite value is zero, and zero times any other value is NaN, which every later sum
+ * keeps. Eight independent sums let the processor test several values at once, without a branch for
+ * each. The Jacobian has the most values, and this test took half of the time that the SDK adds. */
+static int all_finite(const double *values, uint64_t count) {
+    double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0;
+    uint64_t i = 0;
+#pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
+    for (; count - i >= 8; i += 8) {
+        a += values[i] * 0.0; b += values[i + 1] * 0.0; c += values[i + 2] * 0.0; d += values[i + 3] * 0.0;
+        e += values[i + 4] * 0.0; f += values[i + 5] * 0.0; g += values[i + 6] * 0.0; h += values[i + 7] * 0.0;
+    }
+#pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
+    for (; i < count; ++i) a += values[i] * 0.0;
+    return ((a + b) + (c + d)) + ((e + f) + (g + h)) == 0;
+}
 static cs_osdi_string_view view(const char *string) {
     return (cs_osdi_string_view){string, string ? (uint64_t)strlen(string) : 0};
 }
@@ -512,7 +527,7 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         e->q[i] = node->react_residual_off == UINT32_MAX ? 0 : *(double *)((unsigned char *)e->instance + node->react_residual_off);
         if (!isfinite(e->f[i]) || !isfinite(e->q[i])) return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "residual", "Native residual or charge is nonfinite");
     }
-    for (uint32_t i = 0; i < jacobian_count; ++i) if (!isfinite(e->jacobian_g[i]) || !isfinite(e->jacobian_c[i]))
+    if (!all_finite(e->jacobian_g, jacobian_count) || !all_finite(e->jacobian_c, jacobian_count))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "jacobian", "Native raw Jacobian is nonfinite");
     if (context->limiting) for (uint32_t i = 0; i < d->num_nodes; ++i) {
         const OsdiNode *node = d->nodes + i;
