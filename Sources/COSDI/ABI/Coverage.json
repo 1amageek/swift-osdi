@@ -192,5 +192,7 @@
   {"item": "symbol OSDI_DISCIPLINES_LEN", "class": "supported", "requirement": "NAT-1"},
   {"item": "symbol OSDI_ATTRIBUTES", "class": "supported", "requirement": "NAT-1"},
   {"item": "symbol OSDI_ATTRIBUTES_LEN", "class": "supported", "requirement": "NAT-1"},
-  {"item": "symbol osdi_log", "class": "supported", "requirement": "CTL-2"}
+  {"item": "symbol osdi_log", "class": "supported", "requirement": "CTL-2"},
+  {"item": "symbol OSDI_PRECISION_V1", "class": "supported", "requirement": "RET-3"},
+  {"item": "symbol OSDI_PRECISION_V1_COUNT", "class": "supported", "requirement": "RET-3"}
 ]

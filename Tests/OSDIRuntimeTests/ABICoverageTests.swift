@@ -18,7 +18,9 @@ import Testing
         "OSDI_VERSION_MAJOR", "OSDI_VERSION_MINOR", "OSDI_NUM_DESCRIPTORS", "OSDI_DESCRIPTORS",
         "OSDI_DESCRIPTOR_SIZE", "OSDI_LIM_TABLE", "OSDI_LIM_TABLE_LEN", "OSDI_NATURES",
         "OSDI_NATURES_LEN", "OSDI_DISCIPLINES", "OSDI_DISCIPLINES_LEN", "OSDI_ATTRIBUTES",
-        "OSDI_ATTRIBUTES_LEN", "osdi_log"
+        "OSDI_ATTRIBUTES_LEN", "osdi_log",
+        // The compiler extension that the precision profiles read.
+        "OSDI_PRECISION_V1", "OSDI_PRECISION_V1_COUNT"
     ]
 
     private static func text(_ path: String) throws -> String {

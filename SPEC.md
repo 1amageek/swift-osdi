@@ -26,7 +26,8 @@ serve blocks the release.
 ### Coverage
 
 - **COV-1** Every macro, structure field and exported symbol of the pinned `osdi_0_4.h`
-  has exactly one class in [the coverage table](Sources/COSDI/ABI/Coverage.json).
+  has exactly one class in [the coverage table](Sources/COSDI/ABI/Coverage.json). The table
+  also holds the symbols of the compiler extension that the precision profiles read.
 - **COV-2** Each Supported entry names a requirement of this file. Each Derived or
   Internal entry gives a reason.
 
