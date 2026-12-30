@@ -31,7 +31,7 @@ extension OSDILibrary {
             }
             return OSDIPreparedModel(handle: evaluator, lease: consume lease, topology: snapshot.topology,
                 jacobianEntries: snapshot.jacobianEntries, noiseSources: snapshot.noiseSources,
-                parameterMetadata: snapshot.parameters, resolvedParameters: snapshot.resolved, setupOutcomes: snapshot.setupOutcomes,
+                catalog: snapshot.catalog, resolvedParameters: snapshot.resolved, setupOutcomes: snapshot.setupOutcomes,
                 diagnostics: snapshot.diagnostics, limits: options.limits, preparation: copy options, modelReference: reference)
         } catch {
             cs_osdi_evaluator_destroy(evaluator)

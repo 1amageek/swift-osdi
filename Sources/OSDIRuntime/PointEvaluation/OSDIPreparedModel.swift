@@ -26,17 +26,17 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
     public let diagnostics: [OSDIDiagnostic]
 
     internal init(handle: sending OpaquePointer, lease: consuming OSDIStorageLease,
-                  topology: OSDIPreparedTopology, jacobianEntries: [OSDIJacobianEntry], noiseSources: [OSDINoiseSourceInfo], parameterMetadata: [OSDIParameterInfo],
+                  topology: OSDIPreparedTopology, jacobianEntries: [OSDIJacobianEntry], noiseSources: [OSDINoiseSourceInfo], catalog: OSDIParameterCatalog,
                   resolvedParameters: [OSDIResolvedParameter], setupOutcomes: OSDIEvaluationOutcomes, diagnostics: [OSDIDiagnostic],
                   limits: OSDIEvaluationLimits, preparation: OSDIPreparationOptions, modelReference: ArtifactReference) {
         precisionPreparation = preparation; precisionModelReference = modelReference
         state = Mutex(State(handle: handle))
         descriptorIndex = UInt32(lease.descriptor.index)
         self.lease = consume lease
-        self.topology = topology; self.jacobianEntries = jacobianEntries; self.noiseSources = noiseSources; self.parameterMetadata = parameterMetadata
-        let operatingPoints = parameterMetadata.filter { $0.kind == .operatingPoint }
-        operatingPointMetadata = operatingPoints
-        facts = OSDIEvaluationFacts(topology: topology, operatingPoints: operatingPoints, noiseSources: noiseSources, limits: limits)
+        self.topology = topology; self.jacobianEntries = jacobianEntries; self.noiseSources = noiseSources
+        parameterMetadata = catalog.parameters
+        operatingPointMetadata = catalog.operatingPoints
+        facts = OSDIEvaluationFacts(topology: topology, operatingPoints: catalog.operatingPoints, noiseSources: noiseSources, limits: limits)
         self.setupOutcomes = setupOutcomes
         self.resolvedParameters = resolvedParameters; self.diagnostics = diagnostics; self.limits = limits
     }

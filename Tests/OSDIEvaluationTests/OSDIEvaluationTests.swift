@@ -273,6 +273,52 @@ struct OSDIEvaluationTests {
     }
 
     @Test
+    func mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation() async throws {
+        let fixtures = try await ProtocolFixtureCache.shared.fixtures()
+        let library = try await EvaluationArtifact(protocolPath("mixed_parameters", fixtures)).load()
+        func options(_ value: Double) throws -> OSDIPreparationOptions {
+            let inputs = [try assignment("p0", .model, .real(value)), try assignment("p0", .instance, .real(-4)),
+                          try assignment("p63", .model, .integer(.min))]
+            return try OSDIPreparationOptions(parameters: inputs, simulationParameters: [], temperatureKelvin: 300.15,
+                connectedTerminalCount: 1, limits: EvaluationFixtureRequest.limits())
+        }
+        var first = try library.makeModel(descriptorIndex: 0, options: options(3))
+        let resolved = first.resolvedParameters
+        try #require(resolved.count == 69)
+        #expect(resolved.map(\.parameter.index) == [0] + Array(0..<68))
+        #expect(resolved[0].value == .real(3) && resolved[0].scope == .model)
+        #expect(resolved[1].value == .real(-4) && resolved[1].scope == .instance)
+        #expect(resolved.indices.filter { resolved[$0].isGiven } == [0, 1, 64])
+        for index in 1..<63 {
+            let expected: OSDIParameterValue = index.isMultiple(of: 2) ? .real(Double(index)) : .integer(-Int32(index))
+            #expect(resolved[index + 1].value == expected)
+        }
+        #expect(resolved[64].value == .integer(.min))
+        #expect(resolved[65].value == .real(64))
+        #expect(resolved[66].value == .realArray([6, 5]))
+        #expect(resolved[67].value == .string("text"))
+        guard case .real(let zero) = resolved[68].value else { throw OSDIError.invalidRange }
+        #expect(zero.bitPattern == (-0.0).bitPattern)
+        for fault in [81.0, 82.0] {
+            do {
+                var invalid = try library.makeModel(descriptorIndex: 0, options: options(fault))
+                invalid.close()
+                Issue.record("Partial snapshot published")
+            } catch OSDIError.contract(.invalidParameterValue) where fault == 81 {
+            } catch OSDIError.native(let issue) where fault == 82 {
+                #expect(issue.field == "parameter.access")
+            }
+        }
+        var fresh = try library.makeModel(descriptorIndex: 0, options: protocolOptions())
+        #expect(fresh.resolvedParameters.allSatisfy { !$0.isGiven })
+        #expect(fresh.resolvedParameters[64].value == .integer(-63))
+        #expect(first.resolvedParameters == resolved)
+        fresh.close()
+        first.close()
+        try library.close()
+    }
+
+    @Test
     func explicitPreviousStateProducesCandidateWithoutImplicitAcceptance() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
         let path = try protocolPath("state", fixtures)

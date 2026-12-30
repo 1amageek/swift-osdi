@@ -6,7 +6,7 @@ enum ProtocolFixturePreparation {
     /// The transport fixtures in the order of their `PROTOCOL_MODE`.
     static let names = ["state", "fatal", "finish", "stop", "diagnostics", "diagnostic_overflow",
                  "logged_error", "limiting", "unknown_flags", "nonfinite_output", "negative_noise",
-                 "nonfinite_noise", "time_state_charge", "no_charge", "negative_zero_noise", "parameters"]
+                 "nonfinite_noise", "time_state_charge", "no_charge", "negative_zero_noise", "parameters", "mixed_parameters"]
     /// The complete-model fixtures in the order of their `CAPABILITY_MODE`.
     static let capabilityNames = ["capability", "negative_delay", "setup_finish", "nonfinite_jacobian"]
 

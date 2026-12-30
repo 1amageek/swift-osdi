@@ -164,7 +164,7 @@ row, or if a named test or tool does not exist.
 | COV-2 | `everyClassHasARequirementOrAReason` |
 | OPV-1 | `operatingPointValuesMatchTheirMetadata`, `verify_capabilities.py` |
 | OPV-2 | `operatingPointReadsNeedARequest` |
-| OPV-3 | `nonfiniteOperatingPointValueDoesNotFailTheEvaluation` |
+| OPV-3 | `nonfiniteOperatingPointValueDoesNotFailTheEvaluation`, `verify_capabilities.py` |
 | LIM-1 | `limitingStatesReachTheModel` |
 | LIM-2 | `standardLimitFunctionsFollowSPICE3F5` |
 | LIM-3 | `missingLimitFunctionIsNamed` |
@@ -180,12 +180,13 @@ row, or if a named test or tool does not exist.
 | CTL-1 | `finishAndStopKeepTheResult`, `verify_capabilities.py` |
 | CTL-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView` |
 | CTL-3 | `nodesetReachesTheModel`, `verify_capabilities.py` |
+| CTL-4 | `inputFailuresNeverInheritOutcomes`, `verify_capabilities.py` |
 | NAT-1 | `naturesAndDisciplinesAreReadCompletely`, `verify_capabilities.py` |
 | NAT-2 | `nodeNaturesResolve` |
 | NAT-3 | `inputsAndConstantEntriesAreFacts` |
 | NOI-1 | `noiseParametersReproduceTheDensity` |
 | NOI-2 | `noiseParametersReproduceTheDensity`, `verify_capabilities.py` |
-| NOI-3 | `contextValidationAndNonfiniteSpectraNeverPublishViews` |
+| NOI-3 | `contextValidationAndNonfiniteSpectraNeverPublishViews`, `noiseLawValidationPrecedesEveryReader`, `tableNoiseRequiresNoiseMode` |
 | RET-1 | `modelsOfOneImageKeepIndependentStateDuringConcurrentEvaluation` |
 | RET-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView`, `everyNonfiniteJacobianPositionIsRefused` |
 | RET-3 | `OSDIPrecisionTests` |
@@ -194,6 +195,9 @@ row, or if a named test or tool does not exist.
 | PRF-1 | `verify_performance.py` |
 | PRF-2 | `verify_performance.py` |
 | PRF-3 | `verify_performance.py` |
+| PRE-1 | `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `verify_families.py` |
+| PRE-2 | `laterModelsShareParameterMetadataAndKeepTheirOwnLimits`, `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `explicitPreviousStateProducesCandidateWithoutImplicitAcceptance` |
+| PRE-3 | `compare_preparation.py`, `verify_performance.py` |
 
 CI runs all Swift tests. `verify_families.py`, `verify_capabilities.py` and
 `verify_performance.py` need compiled models that are not redistributed, so they run
@@ -219,12 +223,12 @@ model ABI, request version, or precision profiles.
 
 | ID | Required behavior | Discriminating check |
 |---|---|---|
-| NOI-3 | Before lending a noise result, check all densities and every white/flicker power and exponent, including unread sources. Table sources have no pair. The accessor refuses **every** non-noise mode before considering source kind. | A finite spectrum with a nonfinite second law cannot call a density-only reader. A table read in DC fails with status 24. |
-| CTL-4 | An evaluation starts with no flags, even when the previous call stopped, finished or failed. Input refusal reports no outcome. The CLI names setup and evaluation requests separately in evaluation mode. | Finish or stop, invalid input, then valid input on one model. Setup-only and simultaneous CLI requests. |
-| OPV-3 | A real operating-point array preserves each position. A nonfinite element is the JSON string `nan`, `infinity` or `-infinity`. Other elements stay numbers. Scalar and finite reports keep their representations. Request decoding remains finite-only. | Compare a mixed array with the native values, save and read again. Reject the same tokens as parameter inputs. |
-| PRE-1 | Each successful preparation publishes the entire ordered parameter snapshot. For each descriptor index publish model scope, then instance scope if declared. Preserve exact numeric values, types, array order, names, given flags and diagnostics. No operating point is a parameter. | Compare the full baseline and candidate snapshots and the independent ABI results, including the last partial batch. |
-| PRE-2 | Share immutable descriptor facts only. Read the effective value and given flag in the current session after setup. Every native range, alignment, type, string limit and caller limit still applies on reuse. No partial snapshot, borrowed address or accepted history enters the catalog. | Differing defaults/overrides, two simultaneous owners, failure followed by success, tighter string limit, explicit state trials and close. |
-| PRE-3 | Reduce the median cost of repeated preparation on each of BULK, CMG, IMG and SOI. Report first preparation, load through first evaluation, repeated evaluation and release separately. | Alternate Release processes on identical verified model bytes. Run the independent oracle outside timing. Keep PRF-1 through PRF-3 as separate gates. |
+| `NOI-3` | Before lending a noise result, check all densities and every white/flicker power and exponent, including unread sources. Table sources have no pair. The accessor refuses **every** non-noise mode before considering source kind. | A finite spectrum with a nonfinite second law cannot call a density-only reader. A table read in DC fails with status 24. |
+| **CTL-4** | An evaluation starts with no flags, even when the previous call stopped, finished or failed. Input refusal reports no outcome. The CLI names setup and evaluation requests separately in evaluation mode. | Finish or stop, invalid input, then valid input on one model. Setup-only and simultaneous CLI requests. |
+| `OPV-3` | A real operating-point array preserves each position. A nonfinite element is the JSON string `nan`, `infinity` or `-infinity`. Other elements stay numbers. Scalar and finite reports keep their representations. Request decoding remains finite-only. | Compare a mixed array with the native values, save and read again. Reject the same tokens as parameter inputs. |
+| **PRE-1** | Each successful preparation publishes the entire ordered parameter snapshot. For each descriptor index publish model scope, then instance scope if declared. Preserve exact numeric values, types, array order, names, given flags and diagnostics. No operating point is a parameter. | Compare the full baseline and candidate snapshots and the independent ABI results, including the last partial batch. |
+| **PRE-2** | Share immutable descriptor facts only. Read the effective value and given flag in the current session after setup. Every native range, alignment, type, string limit and caller limit still applies on reuse. No partial snapshot, borrowed address or accepted history enters the catalog. | Differing defaults/overrides, two simultaneous owners, failure followed by success, tighter string limit, explicit state trials and close. |
+| **PRE-3** | Reduce the median cost of repeated preparation on each of BULK, CMG, IMG and SOI. Report first preparation, load through first evaluation, repeated evaluation and release separately. | Alternate Release processes on identical verified model bytes. Run the independent oracle outside timing. Keep PRF-1 through PRF-3 as separate gates. |
 
 The SDK still has no authority to accept a circuit step or certify an interval or a
 history from a point. No change in admission, evidence, rounding or time integration

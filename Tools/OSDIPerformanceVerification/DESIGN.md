@@ -40,3 +40,80 @@ no cross-instance history reuse. Count allocations outside timing. Alternate
 baseline and candidate order over multiple process pairs. Report medians, spread,
 and load. A new process does not imply an empty filesystem cache. Keep correctness
 checks and the separate direct-ABI timing outside the preparation measurements.
+
+For first-result attribution, split source referencing from the loader, which
+includes opening the source, staging, verification, native open and source close.
+The comparison always uses the default private copy. As a separate diagnostic,
+run the same candidate once with a new kept copy and again with that verified
+copy in a fresh process. Only the latter can reuse the image. Keep it out of the
+baseline comparison and never substitute a kept load for the first private load.
+
+### Reproduction
+
+Build the probe in Release against each SDK. For a revision predating the
+measurement, copy only the two Swift files in the PerformanceProbe target into
+an isolated checkout of that revision. Use the same DirectABI source, package
+lock, compiler and input manifest. Run the comparison from this directory.
+
+    python3 compare_preparation.py --manifest "$MANIFEST" --baseline "$BASE" \
+        --candidate "$CANDIDATE" --pairs 32 --output "$FRESH_DIRECTORY"
+
+The JSON result includes the individual process data, command receipts, identities
+and interquartile ranges. The allocation counter runs on an additional preparation
+after timing. The separate loading diagnostic takes an explicit private directory.
+Use a new one for each experiment, then reuse that same directory across processes.
+
+    "$CANDIDATE" --preparation-kept "$IMAGE" "$PRIVATE_DIRECTORY"
+
+### Local observations on 2026-12-30
+
+The baseline was 3.0.0 (b42e3ee). Both builds used Swift 6.4.3 on Apple silicon.
+The manifest SHA-256 was
+827109a577891de395acbe1fd96c9d46e4cc69a5594f352d7fe11f21ac77b02c.
+The final comparison used 32 alternating pairs of new processes per family.
+Each process prepared one model with default parameters, evaluated a transient
+point with explicit zero history and then timed 31 more preparations. The table
+shows medians, with the baseline first. The last column counts allocations for
+one additional preparation. The first result includes input referencing,
+verified loading, options, preparation and evaluation. It excludes process
+startup, model compilation and close.
+
+| Family | Resolved values | First preparation (µs) | Repeated preparation (µs) | First result (ms) | Allocations |
+|---|---:|---:|---:|---:|---:|
+| BULK | 1179 | 917.8 → 871.4 | 157.9 → 93.5 | 39.32 → 37.99 | 49 → 32 |
+| CMG | 1972 | 1634.4 → 1416.3 | 259.3 → 152.3 | 44.75 → 42.55 | 51 → 32 |
+| IMG | 876 | 736.2 → 664.5 | 114.8 → 71.9 | 38.27 → 38.68 | 56 → 39 |
+| SOI 101 | 1504 | 1215.9 → 1205.9 | 200.9 → 117.0 | 138.41 → 133.11 | 55 → 36 |
+
+| Family | Candidate reference + load (ms) | First evaluation (µs) | Model close (µs) | Repeated preparation IQR (µs) | First result IQR (ms) |
+|---|---:|---:|---:|---:|---:|
+| BULK | 36.57 | 155.9 | 2.31 | 92.5–107.2 | 36.45–43.72 |
+| CMG | 40.86 | 202.5 | 2.77 | 149.2–162.6 | 39.13–46.11 |
+| IMG | 37.84 | 145.1 | 2.63 | 67.5–79.6 | 35.56–50.53 |
+| SOI 101 | 131.74 | 235.1 | 3.00 | 114.8–124.3 | 128.13–143.32 |
+
+Every paired repeated-preparation median improved. First-preparation wins were
+19, 24, 22 and 20 of 32 respectively. First-result wins were 18, 20, 14 and 22.
+The host was busy (one-minute load average 56.3 to 48.1). In an earlier 24-pair
+instrumentation run the first-result medians increased on all four families.
+The full first-result improvement is inconclusive. With the existing optional
+kept copy, eight subsequent new processes reached the first result in medians
+of 4.34, 4.86, 4.06 and 16.01 ms. These observations exclude the initial
+publication of the kept copy and do not change the default retention policy.
+
+Outside timing, the independent native observer read the complete numeric
+parameter sequence immediately after setup. Across 36 cases and 216 contexts,
+294,048 resolved entries matched in order and all 216 CLI reports matched the
+3.0.0 reports byte for byte. The capability checks covered another 123 points.
+These checks concern the exact artifacts and sampled contexts. They confer no
+authority over circuit history, physical qualification or release.
+
+The independent steady-state check observed zero allocations during every
+1,000-evaluation interval. On the final probe the five-process medians added
+105.8, 95.5, 84.1 and 86.5 ns respectively. BULK missed the 100 ns limit.
+The same SDK before the probe split the loading interval measured 69.0,
+77.1, 53.9 and 70.2 ns. A separate five-pair check on the busy host also
+missed the limit with unmodified 3.0.0 on three families. Its IMG differences
+between the SDK and direct ABI ranged from −2,119 to +1,834 ns across both
+revisions. Keep the failed check and the original limit. These measurements
+cannot establish a steady-state regression or qualify a release.

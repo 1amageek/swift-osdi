@@ -91,7 +91,7 @@ def verify(args):
         values = {unknown['id']: unknown['value'] for unknown in point['reference']['unknowns']}
         nodes = point['reference']['devices'][0]['rawNodes']
         command = [args.oracle, library, device['descriptorIndex'],
-                   device['temperatureKelvin'], device['connectedTerminalCount']]
+                   device['temperatureKelvin'], device['connectedTerminalCount'], 'e:all_numeric=1']
         for parameter in device['parameters']:
             scope = {'model': 'm', 'instance': 'i'}[parameter['scope']]
             value = parameter['value']
@@ -163,13 +163,17 @@ def verify(args):
             require(topology['stateCount'] == reference['stateCount'] and
                     topology['activeUnknownCount'] == len(reference['localUnknowns']),
                     f'{label}: topology dimensions')
-            resolved = {(item['parameter']['index'], item['scope']): item
-                        for item in report['prepared']['resolvedParameters']}
+            resolved = report['prepared']['resolvedParameters']
+            expected_order = [(p['index'], scope) for p in reference['parameters']
+                              for scope in ['model', 'instance'] if scope + 'Value' in p]
+            require([(p['parameter']['index'], p['scope']) for p in resolved] == expected_order,
+                    f'{label}: incomplete, duplicate or reordered parameters')
+            ordered = iter(resolved)
             for parameter in reference['parameters']:
                 for scope in ['model', 'instance']:
                     if scope + 'Value' not in parameter:
                         continue
-                    actual = resolved[parameter['index'], scope]
+                    actual = next(ordered)
                     require(actual['value'] == parameter[scope + 'Value'] and
                             actual['isGiven'] == parameter[scope + 'Given'] and
                             actual['parameter']['names'] == parameter['names'],
@@ -190,6 +194,7 @@ def verify(args):
                             for index, value in enumerate(reference['noiseDensities']) if value < 0]
             checks.append({'caseID': identifier, 'context': context, 'requestSHA256': digest(request_path),
                            'reportSHA256': digest(report_path), 'status': 'passed',
+                           'resolvedParameterCount': len(resolved),
                            'noiseTransform': 'fixed-bias-small-signal-abs', 'signedDirectABINoise': signed_noise,
                            'jsonSignedZeroCanonicalizations': zero_canonicalizations})
     summary = {'schema': 'osdi.ordinary-cli-qualification.v1', 'status': 'passed',

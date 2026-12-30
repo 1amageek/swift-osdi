@@ -25,35 +25,51 @@ import OSDIRuntime
     }
 
     static func main() async throws {
+        if let mode = CommandLine.arguments.dropFirst().first,
+           mode == "--preparation" || mode == "--preparation-kept" {
+            let keep = mode == "--preparation-kept"
+            guard CommandLine.arguments.count == (keep ? 4 : 3) else {
+                throw Failure(detail: "Expected a model path and, for kept copies, a private directory")
+            }
+            let directory = keep ? URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true) : nil
+            let result = try await PreparationMeasurement.run(path: CommandLine.arguments[2], keptDirectory: directory)
+            let bytes = try JSONEncoder().encode(result)
+            print(String(decoding: bytes, as: UTF8.self))
+            return
+        }
         var reports: [Report] = []
         for path in CommandLine.arguments.dropFirst() { reports.append(try await measure(path)) }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
         print(String(decoding: try encoder.encode(reports), as: UTF8.self))
     }
 
-    static func load(_ file: URL) async throws -> OSDILibrary {
+    static func load(_ file: URL, keptDirectory: URL? = nil)
+        async throws -> (library: OSDILibrary, referencedAt: UInt64) {
         let directory = file.deletingLastPathComponent(), name = file.lastPathComponent
         let digester = SHA256ContentDigester()
         let reference = try LocalArtifactReferencer(digester: digester).reference(
             ArtifactLocator(location: ArtifactLocation(workspaceRelativePath: name), role: .input, kind: .model, format: .raw),
             relativeTo: directory)
+        let referencedAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let rootID = try ArtifactRootID(rawValue: "performance")
         let root = try ArtifactRootCapability(rootID: rootID, directoryURL: directory, digester: digester)
         let intent = try ArtifactAccessIntent(expectedReference: reference,
             availability: .local(artifactID: reference.id, rootID: rootID, relativePath: ArtifactRelativePath(segments: [name])),
             operation: .read, budget: ArtifactAccessBudget(maximumPageByteCount: 65_536, maximumTotalByteCount: 16_777_216,
                 maximumPageCount: 4096, maximumWorkUnitCount: 8192, maximumDurationNanoseconds: 5_000_000_000))
-        let library = try await OSDINativeLibraryLoader(stagingParentDirectory: FileManager.default.temporaryDirectory)
+        let library = try await OSDINativeLibraryLoader(
+            stagingParentDirectory: keptDirectory ?? FileManager.default.temporaryDirectory,
+            stagedCopyRetention: keptDirectory == nil ? .untilClose : .kept)
             .load(intent, source: root, limits: OSDILoadLimits(maximumDescriptors: 16, maximumMetadataBytes: 16_777_216,
                                                              maximumStorageBytes: 16_777_216))
         try await root.close().wait()
-        return library
+        return (library, referencedAt)
     }
 
     static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
 
     static func measure(_ path: String) async throws -> Report {
-        let library = try await load(URL(fileURLWithPath: path))
+        let library = try await load(URL(fileURLWithPath: path)).library
         guard let direct = direct_open(path, 300.15) else { throw Failure(detail: "Direct setup failed: \(path)") }
         defer { direct_close(direct) }
         var model = try library.makeModel(descriptorIndex: 0, options: OSDIPreparationOptions(

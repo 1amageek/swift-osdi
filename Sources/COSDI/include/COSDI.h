@@ -2,6 +2,12 @@
 #define CS_OSDI_H
 
 #include <stdint.h>
+#if __has_include(<ptrcheck.h>)
+#include <ptrcheck.h>
+#define CS_OSDI_COUNTED_BY(n) __counted_by(n)
+#else
+#define CS_OSDI_COUNTED_BY(n)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -292,6 +298,22 @@ int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *evaluator, uint32_t param
                                    uint32_t scope, uint32_t element, cs_osdi_value *out_value,
                                    uint32_t *out_model_given, uint32_t *out_instance_given,
                                    cs_osdi_error *error);
+/* The immutable catalog selects the field. Instance values exist only for instance parameters.
+ * The caller owns count initialized rows for this call and discards all of them on failure. */
+typedef struct cs_osdi_numeric_scalar {
+    double real_value;
+    int32_t integer_value;
+    uint32_t given;
+} cs_osdi_numeric_scalar;
+typedef struct cs_osdi_numeric_pair {
+    cs_osdi_numeric_scalar model;
+    cs_osdi_numeric_scalar instance;
+} cs_osdi_numeric_pair;
+int32_t cs_osdi_evaluator_numeric_parameters(cs_osdi_evaluator *evaluator,
+                                            uint32_t first, uint32_t count,
+                                            cs_osdi_numeric_pair *CS_OSDI_COUNTED_BY(count) rows,
+                                            cs_osdi_error *error);
+#undef CS_OSDI_COUNTED_BY
 /* Reads one value of the latest evaluation, which must have calculated the
  * operating point. `variable` counts from the first operating-point value. */
 int32_t cs_osdi_evaluator_operating_point(cs_osdi_evaluator *evaluator, uint32_t variable,

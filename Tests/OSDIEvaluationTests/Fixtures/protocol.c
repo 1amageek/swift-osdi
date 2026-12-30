@@ -21,12 +21,46 @@ static OsdiJacobianEntry jacobian[]={{{0,0},UINT32_MAX,JACOBIAN_ENTRY_RESIST}};
 #if PROTOCOL_MODE == 15
 static char *gain_names[]={"gain","amplification"};
 static OsdiParamOpvar parameters[]={{gain_names,1,"Gain of the transport oracle","1",PARA_TY_REAL|PARA_KIND_MODEL,0}};
+#elif PROTOCOL_MODE == 16
+#include <stdio.h>
+/* One full numeric block, a tail, two element-wise reads, then another scalar. */
+typedef union { double real; int32_t integer; char *text; double array[2]; } Slot;
+typedef struct { Slot slot[68]; bool given[68]; } Parameters;
+static OsdiParamOpvar parameters[68];
+static char names[68][8], *primary[68];
+__attribute__((constructor)) static void initialize_parameters(void) {
+    for(uint32_t i=0;i<68;++i) {
+        snprintf(names[i],sizeof(names[i]),"p%u",i);
+        primary[i]=names[i];
+        uint32_t type=i==66?PARA_TY_STR:(i<65&&i%2?PARA_TY_INT:PARA_TY_REAL);
+        parameters[i]=(OsdiParamOpvar){&primary[i],0,"Parameter","",type|(i?PARA_KIND_MODEL:PARA_KIND_INST),i==65?2:0};
+    }
+}
 #endif
 static void *access_parameter(void *instance,void *model,uint32_t id,uint32_t flags) {
+#if PROTOCOL_MODE == 16
+    Parameters *data=(flags&ACCESS_FLAG_INSTANCE)?(Parameters *)((char *)instance+64):model;
+    if(flags&ACCESS_FLAG_SET)data->given[id]=true;
+    if(id==64&&data->slot[0].real==82)return NULL;
+    return &data->slot[id];
+#else
     (void)instance;(void)id;(void)flags;return PROTOCOL_MODE==15?model:NULL;
+#endif
 }
 static void setup_model(void *handle,void *model,OsdiSimParas *paras,OsdiInitInfo *info) {
     (void)handle;(void)model;(void)paras;*info=(OsdiInitInfo){0};
+#if PROTOCOL_MODE == 16
+    Parameters *data=model;
+    for(int i=1;i<65;++i) {
+        if(data->given[i])continue;
+        if(i%2)data->slot[i].integer=-i;
+        else data->slot[i].real=i;
+    }
+    if(data->slot[0].real==81)data->slot[64].real=NAN;
+    data->slot[65].array[0]=6;data->slot[65].array[1]=5;
+    data->slot[66].text="text";
+    data->slot[67].real=-0.0;
+#endif
 }
 static void setup_instance(void *handle,void *instance,void *model,double temperature,uint32_t terminals,OsdiSimParas *paras,OsdiInitInfo *info) {
     (void)handle;(void)model;(void)temperature;(void)terminals;(void)paras;
@@ -88,7 +122,13 @@ static void load_noise(void *instance,void *model,double frequency,double *desti
     if (PROTOCOL_MODE==14) { destination[0]=-0.0; return; }
     abort();
 }
+#if PROTOCOL_MODE == 16
+static uint32_t given(void *storage,uint32_t id) { return ((Parameters *)storage)->given[id]; }
+static uint32_t instance_given(void *storage,uint32_t id) { return given((char *)storage+64,id); }
+#else
 static uint32_t given(void *storage,uint32_t id) { (void)storage;(void)id;return 0; }
+#define instance_given given
+#endif
 static void jacobian_array(void *instance,void *model,double *destination) {
     (void)instance;(void)model;destination[0]=1;
 }
@@ -115,17 +155,24 @@ OsdiDescriptor OSDI_DESCRIPTORS[]={
 #endif
 #if PROTOCOL_MODE == 15
      .num_params=1,.param_opvar=parameters,
+#elif PROTOCOL_MODE == 16
+     .num_params=68,.num_instance_params=1,.param_opvar=parameters,
 #endif
      .name="protocol_transport",.num_nodes=1,.num_terminals=1,.nodes=nodes,
      .num_jacobian_entries=1,.jacobian_entries=jacobian,.collapsed_offset=0,
      .node_mapping_offset=0,.jacobian_ptr_resist_offset=32,.num_states=2,.state_idx_off=8,
-     .bound_step_offset=UINT32_MAX,.instance_size=64,.model_size=8,
+     .bound_step_offset=UINT32_MAX,
+#if PROTOCOL_MODE == 16
+     .instance_size=64+sizeof(Parameters),.model_size=sizeof(Parameters),
+#else
+     .instance_size=64,.model_size=8,
+#endif
      .access=access_parameter,.setup_model=setup_model,.setup_instance=setup_instance,.eval=evaluate,
      .load_noise=load_noise,.load_residual_resist=load_resist,.load_residual_react=load_react,
      .load_limit_rhs_resist=load_resist,.load_limit_rhs_react=load_react,
      .load_spice_rhs_dc=load_rhs,.load_spice_rhs_tran=load_rhs_tran,
      .load_jacobian_resist=load_jacobian,.load_jacobian_react=load_reactive_jacobian,
-     .load_jacobian_tran=load_reactive_jacobian,.given_flag_model=given,.given_flag_instance=given,
+     .load_jacobian_tran=load_reactive_jacobian,.given_flag_model=given,.given_flag_instance=instance_given,
      .num_resistive_jacobian_entries=1,.num_reactive_jacobian_entries=0,
      .write_jacobian_array_resist=jacobian_array,.write_jacobian_array_react=reactive_array,
      .load_jacobian_with_offset_resist=jacobian_offset,.load_jacobian_with_offset_react=jacobian_offset,

@@ -156,6 +156,28 @@ static void corrections(const char *name,OsdiDescriptor *d,void *instance,bool r
     }
     putchar(']');
 }
+/* Independent descriptor walk at the setup boundary, before eval may change storage. */
+typedef struct {
+    union { double real; int32_t integer; } scalar;
+    bool given;
+} NumericObservation;
+static NumericObservation *observe_parameters(OsdiDescriptor *d,void *instance,void *model) {
+    NumericObservation *observations=allocate((size_t)d->num_params*2,sizeof(NumericObservation));
+    for(uint32_t index=0;index<d->num_params;++index) {
+        const OsdiParamOpvar *entry=&d->param_opvar[index];
+        uint32_t type=entry->flags&PARA_TY_MASK;
+        if(entry->len||(type!=PARA_TY_REAL&&type!=PARA_TY_INT))fail("expected scalar BSIM parameter");
+        for(uint32_t scope=0;scope<=((entry->flags>>30)==1);++scope) {
+            void *p=d->access(instance,model,index,ACCESS_FLAG_READ|(scope?ACCESS_FLAG_INSTANCE:0));
+            if(!p)fail("BSIM parameter read rejected");
+            NumericObservation *item=&observations[index*2+scope];
+            if(type==PARA_TY_REAL)item->scalar.real=*(double *)p;
+            else item->scalar.integer=*(int32_t *)p;
+            item->given=scope?d->given_flag_instance(instance,index):d->given_flag_model(model,index);
+        }
+    }
+    return observations;
+}
 int main(int argc,char **argv) {
     if(argc<5)fail("usage: oracle library descriptorIndex kelvin ports [p:m|i:r|i|s:name=value] [v:node=value] [r:name]");
     double selected=number(argv[2]),temperature=number(argv[3]),ports=number(argv[4]);
@@ -177,7 +199,7 @@ int main(int argc,char **argv) {
     bool *probed=allocate(d->num_params,sizeof(bool));
     char **owned=allocate((size_t)argc,sizeof(char *));uint32_t owned_count=0;
     /* With e:complete, eval outcomes are observations and the optional capabilities are reported. */
-    bool complete=false;uint32_t limiting=0;bool nodeset=false;double *accepted=allocate(d->num_states,sizeof(double));
+    bool complete=false,all_numeric=false;uint32_t limiting=0;bool nodeset=false;double *accepted=allocate(d->num_states,sizeof(double));
     uint32_t mode=0;double abstime=0,frequency=0;
     for(int argument=5;argument<argc;++argument) {
         char *assignment=strdup(argv[argument]);if(!assignment)fail("allocation failed");
@@ -186,6 +208,7 @@ int main(int argc,char **argv) {
         char *equal=strchr(assignment,'=');if(!equal)fail("missing assignment value");*equal=0;
         if(!strcmp(assignment,"e:mode")) { double v=number(equal+1);if(v<0||v>4||v!=floor(v))fail("invalid mode");mode=(uint32_t)v;continue; }
         if(!strcmp(assignment,"e:complete")) { complete=number(equal+1)!=0;continue; }
+        if(!strcmp(assignment,"e:all_numeric")) { all_numeric=number(equal+1)!=0;continue; }
         if(!strcmp(assignment,"e:limiting")) { limiting=(uint32_t)number(equal+1);if(limiting>2)fail("invalid limiting");continue; }
         if(!strcmp(assignment,"e:nodeset")) { nodeset=number(equal+1)!=0;continue; }
         if(!strncmp(assignment,"s:",2)) {
@@ -231,6 +254,7 @@ int main(int argc,char **argv) {
     d->setup_model(NULL,model,&paras,&init);initialized(&init,"setup_model");
     init=(OsdiInitInfo){0};
     d->setup_instance(NULL,instance,model,temperature,(uint32_t)ports,&paras,&init);initialized(&init,"setup_instance");
+    NumericObservation *snapshot=all_numeric?observe_parameters(d,instance,model):NULL;
     uint32_t *parent=allocate(n+1,sizeof(uint32_t));for(uint32_t index=0;index<=n;++index)parent[index]=index;
     bool *collapsed=checked(instance,d->instance_size,d->collapsed_offset,d->num_collapsible*sizeof(bool));
     for(uint32_t index=0;index<d->num_collapsible;++index)if(collapsed[index]) {
@@ -322,16 +346,25 @@ int main(int argc,char **argv) {
     double bound=d->bound_step_offset==UINT32_MAX?INFINITY:*(double *)checked(instance,d->instance_size,d->bound_step_offset,sizeof(double));
     if(isinf(bound)&&bound>0)printf("null");else real(bound);
     printf(",\"parameters\":[");bool first=true;
-    for(uint32_t index=0;index<d->num_params;++index)if(probed[index]) {
+    for(uint32_t index=0;index<d->num_params;++index)if(all_numeric||probed[index]) {
         OsdiParamOpvar *entry=&d->param_opvar[index];uint32_t kind=entry->flags>>30,type=entry->flags&PARA_TY_MASK;
         if(!first)putchar(',');first=false;
         printf("{\"index\":%u,\"kind\":%u,\"type\":%u,\"names\":[",index,kind,type);
         for(uint32_t alias=0;alias<=entry->num_alias;++alias) { if(alias)putchar(',');string(entry->name[alias]); }
-        printf("],\"modelValue\":");value(d->access(instance,model,index,ACCESS_FLAG_READ),type);
-        printf(",\"modelGiven\":%s",d->given_flag_model(model,index)?"true":"false");
-        if(kind==1) {
-            printf(",\"instanceValue\":");value(d->access(instance,model,index,ACCESS_FLAG_READ|ACCESS_FLAG_INSTANCE),type);
-            printf(",\"instanceGiven\":%s",d->given_flag_instance(instance,index)?"true":"false");
+        putchar(']');
+        for(uint32_t scope=0;scope<=(kind==1);++scope) {
+            const char *name=scope?"instance":"model";
+            printf(",\"%sValue\":",name);
+            bool is_given;
+            if(snapshot) {
+                NumericObservation *item=&snapshot[index*2+scope];
+                value(&item->scalar,type);
+                is_given=item->given;
+            } else {
+                value(d->access(instance,model,index,ACCESS_FLAG_READ|(scope?ACCESS_FLAG_INSTANCE:0)),type);
+                is_given=scope?d->given_flag_instance(instance,index):d->given_flag_model(model,index);
+            }
+            printf(",\"%sGiven\":%s",name,is_given?"true":"false");
         }
         putchar('}');
     }
@@ -371,7 +404,7 @@ int main(int argc,char **argv) {
         putchar(']');descriptions(library);
     }
     puts("}");
-    free(model);free(instance);free(bias);free(bias_given);free(given);free(probed);
+    free(model);free(instance);free(bias);free(bias_given);free(given);free(probed);free(snapshot);
     free(parent);free(dense);free(root_to_dense);free(solve);free(active_values);free(solve_given);
     free(noise);free(f);free(q);free(assembled_f);free(assembled_q);free(g);free(c);free(previous_state);free(next_state);
     for(uint32_t index=0;index<owned_count;++index)free(owned[index]);free(owned);

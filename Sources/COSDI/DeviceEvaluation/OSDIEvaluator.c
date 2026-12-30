@@ -423,6 +423,46 @@ int32_t cs_osdi_evaluator_parameter(cs_osdi_evaluator *e, uint32_t parameter, ui
     *instance_given = e->descriptor->given_flag_instance(e->instance, parameter);
     return 0;
 }
+/* Each access is checked against the current model or instance. The image owns
+ * the descriptor, never a reusable address into either session's storage. */
+static int32_t numeric_scalar(cs_osdi_evaluator *e, uint32_t id, uint32_t scope,
+                              uint32_t type, cs_osdi_numeric_scalar *out, cs_osdi_error *error) {
+    void *pointer;
+    int32_t status = access_value(e, id, scope, 0, &pointer, error);
+    if (status) return status;
+    if (type == PARA_TY_REAL) {
+        out->real_value = *(const double *)pointer;
+        if (!isfinite(out->real_value))
+            return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "parameter.real", "Nonfinite effective parameter");
+    } else {
+        out->integer_value = *(const int32_t *)pointer;
+    }
+    out->given = scope ? e->descriptor->given_flag_instance(e->instance, id)
+                       : e->descriptor->given_flag_model(e->model, id);
+    return 0;
+}
+
+int32_t cs_osdi_evaluator_numeric_parameters(cs_osdi_evaluator *e, uint32_t first, uint32_t count,
+                                            cs_osdi_numeric_pair *rows, cs_osdi_error *error) {
+    if (!e || !rows || !count || first >= e->descriptor->num_params || count > e->descriptor->num_params - first)
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "parameter.range", "Invalid numeric parameter range");
+    const OsdiDescriptor *d = e->descriptor;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t id = first + i;
+        const OsdiParamOpvar *p = d->param_opvar + id;
+        uint32_t type = p->flags & PARA_TY_MASK;
+        if (p->len || (type != PARA_TY_REAL && type != PARA_TY_INT))
+            return issue(e, error, CS_OSDI_PARAMETER_TYPE_MISMATCH, "parameter.type", "Expected a numeric scalar");
+        int32_t status = numeric_scalar(e, id, 0, type, &rows[i].model, error);
+        if (status) return status;
+        if (id < d->num_instance_params) {
+            status = numeric_scalar(e, id, 1, type, &rows[i].instance, error);
+            if (status) return status;
+        }
+    }
+    return 0;
+}
+
 int32_t cs_osdi_evaluator_operating_point(cs_osdi_evaluator *e, uint32_t variable, uint32_t element,
                                          cs_osdi_value *out, cs_osdi_error *error) {
     if (!e || !out || variable >= e->descriptor->num_opvars)

@@ -5,7 +5,7 @@ internal struct OSDIMetadataSnapshot {
     let topology: OSDIPreparedTopology
     let jacobianEntries: [OSDIJacobianEntry]
     let noiseSources: [OSDINoiseSourceInfo]
-    let parameters: [OSDIParameterInfo]
+    let catalog: OSDIParameterCatalog
     let resolved: [OSDIResolvedParameter]
     let diagnostics: [OSDIDiagnostic]
     let setupOutcomes: OSDIEvaluationOutcomes
@@ -100,27 +100,8 @@ internal struct OSDIMetadataSnapshot {
             catch { throw .host(operation: "copy noise metadata", underlying: error) }
         }
         noiseSources = sources
-        let (parameterCount, overflow) = descriptor.parameterCount.addingReportingOverflow(descriptor.operatingPointCount)
-        guard !overflow else { throw .resourceLimit }
-        guard catalog.parameters.count == parameterCount else { throw .invalidRange }
-        var values: [OSDIResolvedParameter] = []
-        for (index, fact) in catalog.parameters.enumerated() {
-            if index < descriptor.parameterCount, fact.kind != .operatingPoint {
-                let scopes: [OSDIParameterScope] = fact.kind == .instance ? [.model, .instance] : [.model]
-                for scope in scopes {
-                    var modelGiven: UInt32 = 0, instanceGiven: UInt32 = 0
-                    let resolvedValue = try OSDINativeValue.copy(fact, maximumStringBytes: limits.maximumStringBytes) { element, value, error in
-                        cs_osdi_evaluator_parameter(evaluator, UInt32(index), UInt32(scope.rawValue), element, &value,
-                            &modelGiven, &instanceGiven, &error)
-                    }
-                    do {
-                        values.append(try OSDIResolvedParameter(parameter: fact, scope: scope, value: resolvedValue,
-                            isGiven: scope == .model ? modelGiven != 0 : instanceGiven != 0))
-                    } catch { throw .contract(error) }
-                }
-            }
-        }
-        parameters = catalog.parameters; resolved = values
+        self.catalog = catalog
+        resolved = try catalog.resolve(evaluator: evaluator, maximumStringBytes: limits.maximumStringBytes)
         var copiedDiagnostics: [OSDIDiagnostic] = []; copiedDiagnostics.reserveCapacity(Int(info.diagnostic_count))
         for index in 0..<Int(info.diagnostic_count) {
             let diagnostic = info.diagnostics![index]
