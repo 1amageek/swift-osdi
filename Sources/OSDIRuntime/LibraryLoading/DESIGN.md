@@ -51,7 +51,7 @@ source session -> all pages read, final receipt matches the requested ID
 | Admission | Runs before each native open; a file that this load just linked was verified as the private file |
 | Refusal | `OSDIKeptCopyError` in `OSDIError.host`, with the path and the reason. The loader never repairs, replaces or bypasses a refused file |
 | Close | Unloads the image and leaves the file. The application can delete the file at any time |
-| Same process | Libraries with one kept file share one native image. The dynamic loader counts the opens, and model and instance storage stay separate |
+| Same process | Libraries with one kept file share one native image. The dynamic loader counts the opens, and model and instance storage stay separate. The image has one limit table, so every load must choose the same `limitFunctions`; another choice fails and changes nothing |
 | Parent directory | The caller selects a directory that other users cannot change, as for private staging |
 
 ## Contracts and Invariants
@@ -61,6 +61,11 @@ match the requested ID. No native constructor runs before these checks. Private 
 are read-only and retained at least until unload; loading a trusted image does not qualify
 unobserved native dependencies. Native-image pointer values stay inside the owner.
 No global registry or environment variables hold a library/model.
+
+`limitFunctions` is empty by default, and the library then refuses limiting.
+`OSDILimitFunction.spice3()` returns the SPICE3F5 functions as an explicit choice. A function
+runs inside native evaluation, possibly on several threads, so it must be thread-safe and
+must live as long as the process.
 
 The owner copies the parameter metadata of a descriptor at the first preparation and
 shares these immutable values with later preparations. It records the longest text, so

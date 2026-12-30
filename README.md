@@ -26,13 +26,13 @@ native runtime.
 | Product | Responsibility |
 |---|---|
 | `OSDIContracts` | Immutable metadata, preparation, contexts, budgets and typed failures |
-| `OSDIRuntime` | Exact artifact loading, library lifetime, stable storage, point and optional precision sessions |
+| `OSDIRuntime` | Exact artifact loading, limit functions, library lifetime, stable storage, point and optional precision sessions |
 | `osdi` | `inspect`, `evaluate` and `precision` subcommands with structured JSON requests/reports |
 | `osdi-precision-worker` | Optional GMP/MPFR arithmetic worker; requires separately qualified identity/profile |
 
 | Profile | Result and caller obligation |
 |---|---|
-| Ordinary OSDI point | Prepared topology/parameters; local F/Q/G/C, candidate next state, source noise densities and timestep advice in explicit supported contexts |
+| Ordinary OSDI point | Every capability of OSDI 0.4: prepared topology/parameters, local F/Q/G/C, limiting corrections, operating-point values, outcomes, candidate next state, delays, source noise and timestep advice. [SPEC.md](SPEC.md) lists the requirements and their evidence |
 | `stateless-precision-v1` | Qualified source-program F and Delta-Q enclosures at explicit high/low endpoints; G/C are approximate Newton aids |
 | `stateless-smooth-box-v2` | Qualified smooth-box outward F/Q and spatial G/C bounds; unsupported nonsmooth faces fail explicitly |
 | Guard/chart v3 | Source-bound conditional formula bounds and exact guard facts; no seam smoothness claim |
@@ -45,7 +45,7 @@ history and rejected-step restoration. The precision profiles require stateless
 source programs and exact semantic/numeric qualification inputs. Their finite
 point/box results do not establish circuit trajectories, a complete operating
 cover, time partials, all-history/all-phase/all-corner guarantees or foundry
-qualification. This release makes no new performance claim.
+qualification. SPEC.md limits the time that the SDK adds to one evaluation.
 
 Load only **trusted ABI-conforming native binaries**. Loading runs native
 constructors and foreign functions. Digest verification establishes exact bytes,
@@ -71,6 +71,20 @@ The existing Swift 6.4 release/macOS SDK/Clang and numeric-library build
 prerequisites still apply. Explicit real-model/independent precision qualification
 tools retain Python where required; those gates are separate from ordinary tests.
 
+## Version 3.0 migration
+
+| 2.x behavior | 3.0 behavior |
+|---|---|
+| `$finish`, `$stop` and limited values fail the evaluation | They are `outcomes` of a successful result |
+| Each evaluation calculates operating-point values that nobody can read | `includesOperatingPoint` requests them, and `operatingPointValue(at:)` reads one |
+| Limiting is not available | `OSDINativeLibraryLoader(limitFunctions:)` and the context option `limiting` |
+| Array parameters are refused | `OSDIParameterValue` has array cases |
+| Models with `absdelay` are refused | Preparation succeeds with `suppliesDelayHistory: true` |
+| Natures appear only as raw references | `OSDILibrary.natures`, `disciplines` and `nature(for:)` |
+
+A caller that assembles a circuit must read `outcomes`. A limited evaluation has not
+converged, and its caller must subtract the limiting corrections from the residual.
+
 ## Version 2.0 migration
 
 Version 2.0 exposes two Swift libraries, `OSDIContracts` and `OSDIRuntime`,
@@ -95,9 +109,9 @@ Existing 1.x tags remain unchanged.
 Requires Swift 6.4.3 and an Xcode/macOS SDK supporting macOS 26.
 Use the default `swift` executable.
 
-The source-only release target is **2.1.0**. It adds shared images, sparse Jacobians and
-kept model copies to 2.0.0; see the [changelog](CHANGELOG.md). Release admission verifies the canonical
-public `exact: "2.1.0"` consumer, API/CLI persistence and precision worker binding.
+The source-only release target is **3.0.0**, which is not released. It supports every
+capability of OSDI 0.4; see the [changelog](CHANGELOG.md). Release admission verifies the canonical
+public `exact: "3.0.0"` consumer, API/CLI persistence and precision worker binding.
 
 [Package.swift](Package.swift) requires exact public CircuiteFoundation **26.1021.1**;
 [Package.resolved](Package.resolved) binds it to
@@ -193,7 +207,7 @@ The [external consumer tool](Tools/OSDIConsumerVerification/DESIGN.md) performs 
 fresh source/dependency resolution with explicit public version and commit
 bindings; its
 `--help` documents the exact invocation. It requires no experimental Swift flags
-in the consuming package. Select `--precision` for the required 2.1.0 release/CI
+in the consuming package. Select `--precision` for the required 3.0.0 release/CI
 public source-fact probe, including an actual optional precision export, borrowed
 conditional identities, wrong-operation/limit refusals and explicit cleanup.
 Ordinary mode remains available for lightweight point API/CLI checks. The source
@@ -291,7 +305,7 @@ Ordinary evaluation adds:
 |---|---|
 | `operation` | `prepare` or `evaluate` |
 | `descriptorIndex` | Zero-based descriptor index |
-| `parameters` | Name, model/instance scope and typed real/integer/string value |
+| `parameters` | Name, model/instance scope and typed real/integer/string value; schema 3 also accepts arrays |
 | `simulationParameters` | Explicit name and typed real/string value |
 | `temperatureKelvin`, `connectedTerminalCount` | Finite positive Kelvin and connected terminal count |
 | `evaluationLimits` | Explicit workspace, diagnostic count/bytes and string byte limits |
@@ -303,11 +317,15 @@ Schema `1` selects `profile: dc-static-point`. Schema `2` selects
 transient, transient initialization and fixed-bias source-noise evaluation;
 source noise is not output-circuit noise, Pnoise or stochastic transient noise.
 
+Schema `3` selects `profile: complete-point`. It adds `limitFunctions` (`spice3`),
+`suppliesDelayHistory` and the context fields `limiting`, `operatingPoint` and `nodeset`.
+Its report adds the outcomes, corrections, operating-point values, delays, noise parameters,
+inputs, natures and disciplines.
+
 Prepare first to discover raw-to-active/ground mappings, internal unknowns,
 parameter values and state length. Generated setup owns defaults and given flags;
 the CLI does not invent missing simulation parameters. Changes to parameters or
-temperature can change the prepared topology. Array parameter assignments are an
-explicit unsupported capability.
+temperature can change the prepared topology.
 
 F/Q have raw node length N and G/C are raw row-major N by N matrices, including
 collapsed raw nodes. A context with `jacobianLayout: .entries` returns only the values
@@ -396,7 +414,7 @@ OpenVAFSupport — Copyright (c) 2026, 1amageek — originates from
 notice and its visible attribution requirements. Upstream-derived compiler patch
 material remains subject to its upstream GPL terms as that notice specifies.
 
-Version 2.1.0 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
+Version 3.0.0 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
 model library or GMP/MPFR archive is included as a release asset. Local builds
 remain supported; binary redistribution requires reviewing the actual linked
 licenses and satisfying their corresponding-source/relinking obligations.

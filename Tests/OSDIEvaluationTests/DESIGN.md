@@ -15,8 +15,10 @@ production mapper. Every BSIM observation uses the same selected full-residuals 
 explicit `OSDI_BSIM_SHA256` checked before loading. The prior `6eced9dd` artifact is
 retained only as a failed baseline, never full-residual qualification. Previous raw
 references are input seeds only. Every qualified generated VA model is compiled
-with the explicit `--full-residuals` profile. Fixed flags request F/Q/G/C, operating
-point, DC and STATIC at time zero with limiting disabled.
+with the explicit `--full-residuals` profile. The original points request F/Q/G/C with DC
+and STATIC at time zero. `OSDICapabilityTests` owns limiting, operating-point values,
+arrays, delays, outcomes, natures and noise parameters of [SPEC.md](../../SPEC.md), and
+`ConcurrentLimitBinding` owns concurrent loads of one image.
 
 ## Related Designs
 

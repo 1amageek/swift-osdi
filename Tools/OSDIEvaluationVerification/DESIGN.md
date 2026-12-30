@@ -43,7 +43,7 @@ source/compiler/header/artifact/request hashes + command receipts -> manifest
 
 ## Contracts and Invariants
 
-Fixed evaluation is F/Q/G/C+OP+DC+STATIC, time zero and limiting off. All scalar
+The original evaluation is F/Q/G/C+OP+DC+STATIC, time zero and limiting off. All scalar
 parameters use actual exported type/scope/alias metadata. The selected full-residuals BSIM SHA-256 is supplied explicitly and checked against
 the exact artifact before execution; the prior 6eced9dd artifact is rejected for this
 qualification. Compiler provenance is archived with its hash. Qualified generated
@@ -97,3 +97,27 @@ signed zero. CLI comparison requires exact binary64 bits for every finite nonzer
 value, numerical equality for zeros, and records every zero-sign canonicalization.
 This does not weaken the API bit comparison or precision reports, which carry
 explicit bit patterns. The tool does not claim ordinary JSON preserves zero signs.
+
+## Complete Capability Matrix
+
+`verify_capabilities.py` compiles `capabilities.va` and compares schema 3 CLI reports with
+the direct ABI in `e:complete` form: values, limiting corrections, outcomes, operating-point
+values, delays, noise parameters, inputs, natures and disciplines. It adds DC, transient and
+noise points of the selected families. The oracle has its own `pnjlim`-compatible function
+and never links COSDI. Both sides call the same model code, so this establishes the ABI
+consumer and not the physics.
+
+## Release Gate
+
+`release_gate.py` decides whether the current commit satisfies the actual-model conditions
+of [SPEC.md](../../SPEC.md).
+
+```text
+clean commit + exact models -> exported symbols all classified
+ -> build CLI, probe and oracle from that commit
+ -> four families and capabilities at the same time -> performance alone
+ -> commit still clean and unchanged -> one receipt
+```
+
+It builds and runs everything itself and accepts no earlier receipt. Any failed command,
+rejected noise value, changed file or missing family ends it without a passing receipt.

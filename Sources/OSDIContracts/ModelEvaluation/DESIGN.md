@@ -30,11 +30,11 @@ local topology: raw descriptor node -> dense active unknown or ground
 
 ## Contracts and Invariants
 
-Scalar real, Int32 and string assignments retain exact types. An instance
+Real, Int32 and string assignments retain exact types. An instance
 parameter can also be supplied as a model default; a model parameter cannot be
 supplied as an instance override. Alias resolution and duplicate/ambiguous names
-are checked at preparation. Arrays are an explicit unsupported assignment
-capability in the initial profile, not truncated to a scalar. Unspecified device
+are checked at preparation. An array assignment must have the type and the length of its
+parameter; it is never truncated or padded. Unspecified device
 and simulation parameters retain model-defined behavior; no guessed defaults are
 written by these values.
 
@@ -44,14 +44,15 @@ Node units, residual units, flow classification and nature references remain
 metadata. Ground has no active index. Raw node indices are contiguous, active
 indices cover the prepared dimension and state counts are nonnegative.
 
-The fixed S2 point profile requests resistive/reactive residuals and Jacobians,
-operating-point calculation, DC/static analysis at time zero, with limiting off.
+The default context requests resistive/reactive residuals and Jacobians with DC/static
+analysis at time zero. Limiting, operating-point values and the nodeset condition are
+explicit options of the context.
 Raw F/Q have N entries and raw G/C are row-major N by N in descriptor order.
 `OSDIJacobianLayout.entries` replaces the matrices by one value for each
 `OSDIJacobianEntry`, for callers that assemble a sparse matrix.
 They are not a reduced circuit equation. Previous state is an explicit input;
-next state is a candidate result with no automatic acceptance. Delay/history
-analyses and circuit solving are outside this profile.
+next state is a candidate result with no automatic acceptance. The topology lists each
+delay; its waveform, its equation and circuit solving belong to the caller.
 
 Workspace, diagnostic and string limits are caller policy. The native workspace
 limit covers its checked persistent allocations and temporary peak; sublimits

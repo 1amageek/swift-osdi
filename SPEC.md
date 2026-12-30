@@ -120,13 +120,15 @@ The model owns the time of its callbacks. The SDK owns the time that it adds to 
 
 - **PRF-1** For each of the four families, the SDK adds at most 100 ns to one evaluation
   with the entries layout: the median SDK time minus the median time of the same direct ABI
-  callbacks, measured alternately in one process.
+  callbacks, measured alternately in one process. The direct side also copies the unknowns
+  and clears the Jacobian buffers, because every caller of the ABI must do this.
 - **PRF-2** Repeated evaluation allocates no heap memory.
 - **PRF-3** Not requesting an option costs nothing measurable: the result of PRF-1 holds
   with every option present in the API and none requested.
 
 One run of 2.1.0 on 2026-12-30 added 145 ns (BULK), 155 ns (CMG), 55 ns (IMG) and 98 ns
-(SOI). The host was not quiet, so these numbers only motivate the target.
+(SOI). The host was not quiet, so these numbers only motivate the target. The receipt of a
+release holds the measured values of that release.
 
 ## Scope
 
@@ -143,7 +145,7 @@ row, or if a named test or tool does not exist.
 
 | Requirement | Evidence |
 |---|---|
-| COV-1 | `everyABIItemHasExactlyOneClass` |
+| COV-1 | `everyABIItemHasExactlyOneClass`, `release_gate.py` |
 | COV-2 | `everyClassHasARequirementOrAReason` |
 | OPV-1 | `operatingPointValuesMatchTheirMetadata`, `verify_capabilities.py` |
 | OPV-2 | `operatingPointReadsNeedARequest` |
@@ -170,7 +172,7 @@ row, or if a named test or tool does not exist.
 | NOI-2 | `noiseParametersReproduceTheDensity`, `verify_capabilities.py` |
 | NOI-3 | `contextValidationAndNonfiniteSpectraNeverPublishViews` |
 | RET-1 | `modelsOfOneImageKeepIndependentStateDuringConcurrentEvaluation` |
-| RET-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView` |
+| RET-2 | `flagsAndNonfiniteOutputNeverPublishAnEvaluationView`, `everyNonfiniteJacobianPositionIsRefused` |
 | RET-3 | `OSDIPrecisionTests` |
 | ACC-1 | `verify_families.py` |
 | ACC-2 | `optionsLeaveOtherValuesUnchanged` |
@@ -180,8 +182,9 @@ row, or if a named test or tool does not exist.
 
 CI runs all Swift tests. `verify_families.py`, `verify_capabilities.py` and
 `verify_performance.py` need compiled models that are not redistributed, so they run
-locally and write a receipt with the exact source commit, model, compiler and tool hashes.
-`release_gate.py` refuses a release whose commit lacks a passing receipt. The pinned
+locally. `release_gate.py` builds the programs from the clean commit, runs the three tools
+and writes one receipt with the exact source commit, model, compiler, program and tool
+hashes. It accepts no earlier receipt. A release needs its passing result. The pinned
 compiler rejects array parameters, so only the C protocol fixture verifies ARR.
 
 ## Formal verification

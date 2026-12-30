@@ -55,3 +55,10 @@ Two protocol variants expose a missing reactive offset and a present offset whos
 Q is absolute time plus explicit previous state with zero voltage derivative. They
 qualify structural metadata transport, not a physical model or solver.
 The `parameters` variant has one real model parameter with an alias, for metadata sharing.
+
+`capability.c` is one more ABI transport oracle. It uses every optional OSDI 0.4 item with
+closed-form values, and its derived callbacks abort, so a call of one fails the test. Its
+variants give a negative delay, request a finish during setup, or put a nonfinite value at
+one selected position of a nine-entry Jacobian. It is the only evidence for array
+parameters, because the pinned compiler rejects them.
+`capabilities.va` has five small models for the same items as the compiler generates them.

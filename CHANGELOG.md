@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.0 — unreleased
+
+- Support every capability of OSDI 0.4. [SPEC.md](SPEC.md) lists the requirements, and
+  `Sources/COSDI/ABI/Coverage.json` classifies every item of the header.
+- Add limiting: `OSDINativeLibraryLoader(limitFunctions:)`, the SPICE3F5 functions of
+  `OSDILimitFunction.spice3()`, the context option `limiting` and the limiting corrections.
+- Add operating-point values with their metadata. An evaluation calculates them only on request.
+- Add real, integer and string array parameters.
+- Add delays. A model with `absdelay` needs `suppliesDelayHistory`.
+- Add natures, disciplines, model inputs, constant Jacobian entries and noise parameters.
+- **Breaking:** `$finish`, `$stop` and limited values are outcomes of a successful
+  evaluation. They were failures.
+- Add the CLI request schema 3. Schemas 1 and 2 stay valid.
+- Reduce the time that the SDK adds to one evaluation.
+- Add `release_gate.py`, which checks the four BSIM families for the exact commit.
+
 ## 2.1.0 — 2026-12-30 — source release candidate
 
 - Several prepared models can share one library and can be evaluated at the same time.

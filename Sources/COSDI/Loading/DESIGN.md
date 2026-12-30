@@ -68,13 +68,23 @@ pointer, bound-step and maximum-delay offsets may be UINT32_MAX. Mapping,
 resistive-pointer, collapse and state-array offsets remain real aligned offsets
 even for zero-length arrays. Parameter names contain num_alias plus one entries.
 
+The nature, discipline and attribute tables are optional and belong to the metadata budget.
+Every reference between them and from a node must name an existing entry or the sentinel.
+The pinned compiler declares one attribute too many for each nature, so the ranges of two
+natures can overlap by one entry; only the end of the table bounds a range.
+
+The limit table is the one exported table that a caller fills. `cs_osdi_open` receives the
+functions, compares names and argument counts, and refuses a missing function by name. One
+process-wide lock covers the comparison and the writes, because several opens can share
+one image. An image whose table already holds other functions is refused unchanged.
+
 ## State, Ownership, and Lifecycle
 
 The opaque owner retains the dlopen handle, descriptor base, count, stride and
 validated borrowed metadata until a successful explicit close. Swift owns
 serialization of open-owner access, storage lifetime and close. Native model
-metadata is immutable after its library constructors finish. C functions expose
-no global mutable state. Borrowed strings and descriptor records must not outlive
+metadata is immutable after its library constructors finish and the open has bound the
+limit table. The lock of the limit table is the only global state of this module. Borrowed strings and descriptor records must not outlive
 the owner. Zeroed storage is caller-owned and must be freed exactly once before
 its library closes if it contains library-relative data.
 

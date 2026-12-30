@@ -10,8 +10,8 @@ sessions over actual OSDI setup/eval callbacks; no circuit assembly or solver.
 Bridge explicit model/default and instance assignments, Kelvin temperature and
 connected terminals to COSDI. Copy immutable topology, parameter facts and setup
 diagnostics. Expose raw F/Q and row-major G/C plus explicit next state as scoped
-views. The legacy overload retains F/Q/G/C + OP + DC + STATIC at time zero;
-the context overload selects the explicit S4 phase below. Limiting remains disabled. Previous state is caller supplied; no implicit accepted-history commit.
+views. The overload without a context evaluates F/Q/G/C with DC and STATIC at time zero;
+the context overload selects the phase and the options below. Previous state is caller supplied; no implicit accepted-history commit.
 
 ## Related Designs
 
@@ -92,7 +92,7 @@ stack promotion without invalid ownership instructions. All budget predicates an
 failure cases use the same limits; point evaluation and its allocation path are
 unchanged. Parameter flags and post-setup effective values are copied without inventing
 defaults. Native failures preserve model flags, setup error count/code and parameter
-ID. Nonzero model flags and malformed/null result ranges never become success.
+ID. A fatal or unknown model flag and malformed/null result ranges never become success.
 All foreign callbacks, deallocation and client callbacks occur outside Mutex.
 
 ## Verification and Change Impact
@@ -118,7 +118,7 @@ success/failure tests verify that the immutable limits snapshot preserves behavi
 
 The context overload maps DC to DC|STATIC, AC to AC, transient to TRAN, explicit
 initialization to TRAN|IC|STATIC, and noise to AC|NOISE with CALC_NOISE. All request
-F/Q/G/C and OP; limiting stays disabled. Existing overloads select DC at time zero.
+F/Q/G/C. Existing overloads select DC at time zero.
 Native previous state and Q/integrator history remain separate. Every trial uses
 caller-provided accepted state and returns a candidate without committing it.
 
@@ -135,6 +135,32 @@ heap owner or per-call allocation is introduced. Workspace includes a stable PSD
 buffer sized by admitted descriptor source count. Analytic mode/time/IC/noise and
 state controls, all four exact model families, Debug/Release consumers and scoped
 allocation measurements own the new evidence.
+
+### Options of one evaluation
+
+[SPEC.md](../../../SPEC.md) owns the requirements. Each option is off by default, and none
+changes a value that it does not concern.
+
+| Option or read | Native effect | Failure |
+|---|---|---|
+| `limiting: .initializing`, `.enabled` | ENABLE_LIM with both limiting corrections; `.initializing` adds INIT_LIM | The library has a limit table and was loaded without limit functions |
+| `includesOperatingPoint` | CALC_OP | Reading a value without the request |
+| `isNodeset` | ANALYSIS_NODESET | Any mode except DC and transient initialization |
+| `noiseParameters(at:)` | Loads all pairs at the first read of one noise evaluation | Another mode |
+
+`outcomes` states limited values, `$finish` and `$stop`. These results keep their values.
+`operatingPointValue(at:)` reads native storage on demand and returns a nonfinite value as
+it is. `delay(at:)` returns seconds. Preparation of a model with delays requires
+`suppliesDelayHistory`, because the caller owns the waveform and the delay equation.
+
+### Cost of one evaluation
+
+The finite test of the Jacobian took half of the time that the SDK adds. It now multiplies
+each value by zero and keeps eight independent sums. Two other changes made evaluation
+slower and are not used: a test of the exponent bits, and leaving out the initialization of
+the result and error records. Cached residual addresses and removal of the Mutex changed
+nothing measurable. [verify_performance.py](../../../Tools/OSDIPerformanceVerification/verify_performance.py)
+owns the current numbers.
 
 Cold metadata snapshots validate the node-info presence bit and copy it into
 `OSDINodeInfo.hasReactiveResidual`; the [portable structural contract](../../OSDIContracts/ModelEvaluation/DESIGN.md#reactive-residual-presence)

@@ -1,6 +1,6 @@
 # Source release procedure
 
-The source release is prepared as **2.1.0**, dated **2026-12-30**. This
+The next source release is **3.0.0**. It has no date and is not published. This
 document describes admission and manual publication; prepared version metadata
 does not mean a tag or release has been published.
 
@@ -23,7 +23,8 @@ exact source + stable dependency version/resolved commit + license approval
 | Precision | Explicit point v1, smooth box v2, guard/chart v3, complete source decision cover v4 and conditional source-linear identity v5; exact program/setup/topology, worker, semantic and numeric bindings |
 | Typed REAL extension | Input kinds 13/14/15 require a supporting worker, new numeric profile and producer semantic/model/program identity; kinds 8/12, Program ABI 1, header/setup layouts and protocol 1–5 wire layouts remain unchanged |
 | Controlled snapshot | Additive ASCII-name profile with exact UTF-8 string values, fixed buffers, caller-owned cumulative work/managed-payload admission and cancellation; program/session copies share the retained lease, while external byte-array copies require caller admission |
-| Excluded claims | Circuit solution, accepted history, complete operating cover, all-history/all-corner guarantees, physical/foundry qualification and new performance claims |
+| Complete point capability | Every item of OSDI 0.4 as [SPEC.md](SPEC.md) states |
+| Excluded claims | Circuit solution, accepted history, complete operating cover, all-history/all-corner guarantees and physical/foundry qualification |
 | Distribution | Source tag/archive only; no compiled CLI, worker, model library or numeric archive assets |
 | SDK license | GPL-3.0-only under the root LICENSE |
 | Dependency license | MIT-licensed CircuiteFoundation exact stable `26.1021.1`, resolved to `7b5ab9cfcd89eccd04e98fb8355bd8ed4d5596c3` |
@@ -41,6 +42,23 @@ legacy capture. Preparation identity compares original UTF-8 bytes; Unicode
 canonical equivalence does not replace byte identity. Its resource accounting
 covers managed initialized payload and required simultaneous scratch, not allocator
 rounding/metadata, stack, cryptographic backend internals or hard process RSS.
+
+## 3.0.0 boundary
+
+[SPEC.md](SPEC.md) owns the requirements and names the evidence of each. In addition to the
+CI lanes and the consumer checks below, 3.0 requires a passing receipt of
+[release_gate.py](Tools/OSDIEvaluationVerification/DESIGN.md#release-gate) for the exact
+commit. The gate needs the compiled BSIM models, which are not redistributed, so it runs
+locally and not in CI. Read the CI verdict and the receipt first; push and tag afterwards,
+as separate steps.
+
+```sh
+python3 Tools/OSDIEvaluationVerification/release_gate.py --manifest MANIFEST \
+  --compiler OPENVAF --swift SWIFT --scratch BUILDS --output NEW_DIRECTORY
+```
+
+The release claims the ABI consumer, its accuracy against a direct call and its added time
+on macOS 26 or later, Apple arm64. It claims no device physics and no other host.
 
 ## 2.1.0 boundary
 
@@ -141,7 +159,7 @@ model gates do not qualify those paths or permit fabricated model inputs.
 
 ## Admission checklist
 
-1. Confirm repository owner, branch, exact source commit and proposed `2.1.0` tag.
+1. Confirm repository owner, branch, exact source commit and proposed `3.0.0` tag.
    Inspect existing tags/remotes and pending changes. Never overwrite a tag or
    rewrite history as part of this procedure.
 2. Confirm the root GPL-3.0-only LICENSE and the MIT permission at the exact
@@ -179,8 +197,8 @@ model gates do not qualify those paths or permit fabricated model inputs.
    conditional identity path, wrong-operation/limit refusals and cleanup. A CI `file://` source clone tests package consumption only;
    it does not prove the release revision is publicly fetchable. After the reviewed
    source tag exists, the separate public remote run must use
-   `--source-version 2.1.0` and the exact tagged `--source-revision`, producing the downstream
-   `exact: "2.1.0"` requirement. A revision-only candidate check does not replace it.
+   `--source-version 3.0.0` and the exact tagged `--source-revision`, producing the downstream
+   `exact: "3.0.0"` requirement. A revision-only candidate check does not replace it.
 6. For model claims, retain exact source/include/compiler/model/program/setup,
    numeric profile, worker and independent reference identities with successful
    receipts. Record selected and excluded families/cases explicitly. Missing,
@@ -206,7 +224,7 @@ model gates do not qualify those paths or permit fabricated model inputs.
    by the repository owner; obtain it only when absent. Tag creation/push and GitHub
    release publication are separate from routine commits.
 10. After authorization, publish the reviewed source tag. Verify its exact commit,
-    run the fresh public `exact: "2.1.0"` consumer, and inspect the tagged source
+    run the fresh public `exact: "3.0.0"` consumer, and inspect the tagged source
     archive before creating the source-only GitHub release. Then verify that the
     remote tag still resolves to the reviewed source commit and the published
     assets match the source-only contract. Record the actual publication result.

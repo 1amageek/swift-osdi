@@ -8,7 +8,8 @@ published descriptor facts.
 ## Responsibilities and Boundaries
 
 Validate representable nonnegative sizes/counts. Preserve upstream meaning; do not
-infer parameters, device equations, disciplines or analysis support from names.
+infer parameters, device equations, disciplines or analysis support from names. Natures,
+disciplines and their attributes are copies of the tables that the library declares.
 
 ## Related Designs
 

@@ -37,23 +37,25 @@ admitted library + Swift lease + explicit options
 ## Contracts and Invariants
 
 Preparation is atomic: every failure destroys private C storage, and only a fully
-prepared evaluator is published. Scalar real, int32 and string assignments use
+prepared evaluator is published. Real, int32 and string assignments use
 canonical names or aliases and exact case. Duplicate assignments in the same
-scope, ambiguous names, type mismatches, operating-point writes and array writes
-are explicit failures. Model scope includes model parameters and instance defaults;
+scope, ambiguous names, type mismatches, operating-point writes and arrays of a
+different length are explicit failures. An array assignment writes every element. Model scope includes model parameters and instance defaults;
 instance scope admits only instance parameters. Native access SET records given
 bits. Model setup precedes instance setup, which receives positive finite ambient
 Kelvin and an explicit connected-terminal count. Numeric/string simulation values
 are explicit; no gmin or other simulation parameter is inferred. Prepared reads
 report resolved values and both model/instance given flags.
 
-The legacy evaluation entry point requests resistive/reactive residuals and Jacobians plus
-operating-point, DC and static analysis; absolute time is zero and limiting is
-not enabled. Absdelay descriptors are unsupported in this point profile. Previous
+Each evaluation requests resistive/reactive residuals and Jacobians. The context adds the
+analysis flags, limiting, the operating point and the nodeset condition. A model with
+absdelay entries is prepared only if the caller declares that it supplies the delay
+history. Previous
 state input has exactly the descriptor state count. Each call copies it into both
 native previous and next buffers, preserving untouched slots; next state is an
 output and is never implicitly committed. State indices are initialized to their
-identity mapping. No limit-function dispatch is needed when ENABLE_LIM is off.
+identity mapping. A model calls its limit functions only when ENABLE_LIM is set, and a
+request for limiting is refused unless [Loading](../Loading/DESIGN.md) bound them.
 
 Collapse mapping is deterministic: ground wins, otherwise the lowest raw node is
 the representative; active representatives receive dense indices in ascending raw
@@ -87,9 +89,11 @@ Destroy frees shim allocations and performs no model callback or dlclose.
 
 Every native setup result is inspected; allocated init-error arrays are freed on
 all paths. The structured error preserves model flags, error count and first native
-code/parameter identity. Any model evaluation flag, nonfinite consumed output or
+code/parameter identity. A fatal or unknown model flag, nonfinite consumed output or
 diagnostic-budget exhaustion rejects publication and clears the output view.
-Fatal, finish, stop and limiting flags retain their native bit mask. Logger
+The finish, stop and limited flags are outcomes of a successful evaluation; setup accepts
+only finish and stop. A nonfinite operating-point value is no failure, because it takes no
+part in the equations. Logger
 messages are copied into bounded diagnostic storage and freed unless LOG_FMT_ERR
 marks static formatting-failure text. No Swift callback crosses the native frame.
 
@@ -102,7 +106,7 @@ Several evaluators can share one library, and their operations can run at the sa
 time. Each evaluator owns its model, instance, state and result storage. The shared
 image has one mutable slot that this module writes, the logger. It is written once
 with an atomic exchange, because every evaluator binds the same function before its
-first callback. OSDI keeps all other mutable model data in the model and instance
+first callback. Loading writes the limit table before any evaluator exists. OSDI keeps all other mutable model data in the model and instance
 blocks; a library that writes other global data is outside this contract.
 
 ## Verification and Change Impact
@@ -115,7 +119,7 @@ Real generated RC and BSIM-BULK 107.2.1 fixtures own setup/eval compatibility,
 typed assignments, collapse mapping, scalar outputs and raw matrix behavior.
 Independent raw-C, analytic RC and finite-difference evidence own numerical
 qualification. Failure fixtures own setup errors, return flags, nonfinite values,
-unsupported arrays/history and budget refusal. Native sanitizer checks own buffer,
+mismatched arrays, missing delay history and budget refusal. Native sanitizer checks own buffer,
 callback and lifetime paths. Changing the profile, mapping or output axes requires
 Swift contracts, CLI and independent verification to change together.
 

@@ -38,9 +38,9 @@ explicit load/read/evaluation budgets. `prepare` publishes setup facts at stage
 `osdi-preparation` with no numerical result. `evaluate` additionally requires
 explicit `localUnknowns` and `previousState` arrays; the preparation report enables
 the caller to discover their dimensions/order without guessing internal values. The only accepted
-profile is `dc-static-point`: F/Q/G/C and operating-point calculation with DC/static
-flags, time zero and limiting disabled. Scalar parameter types and scope remain
-explicit. Array parameter assignments are unsupported, never scalarized.
+profile is `dc-static-point`: F/Q/G/C with DC/static flags and time zero.
+Parameter types and scope remain explicit. Schemas 1 and 2 never request limiting,
+operating-point values or delay history; schema 3 does.
 
 The report binds exact request bytes by SHA-256/byte count, repeats the decoded
 input and exact model identity, and records the tool schema version, prepared
@@ -70,6 +70,15 @@ single exact BSIM artifact. Compare saved/reloaded CLI F/Q/G/C, maps, parameter
 facts and failure reports with public API and direct ABI evidence. Existing
 `osdi inspect` remains unchanged. Schema changes require this design, README and
 CLI integration evidence to be updated together.
+
+## Complete Point Schema
+
+Schema 3 with the profile `complete-point` exposes every capability of the point API.
+`limitFunctions` is absent or `spice3`. `suppliesDelayHistory` states the obligation of the
+caller. The context adds `limiting`, `operatingPoint` and `nodeset`. The report adds the
+outcomes, limiting corrections, operating-point values, delays, noise parameters, inputs,
+natures and disciplines. A nonfinite operating-point value is written as text, because JSON
+has no such number.
 
 ## S4 Dynamic Schema
 
