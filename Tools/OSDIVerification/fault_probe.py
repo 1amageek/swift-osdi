@@ -76,7 +76,8 @@ def probe(args):
              '-I', root/'Sources/COSDI/include', '-c', fixtures/'fake.c', '-o', fake_object], receipts)
         executable = output/'cleanup-custody-probe'
         run([swiftc, '-parse-as-library', '-swift-version', '6', '-strict-concurrency=complete',
-             '-module-name', 'OSDIRuntime', '-sdk', sdk, '-I', products, '-I', modules,
+             '-module-name', 'OSDIRuntime', '-package-name', 'swift_osdi',
+             '-sdk', sdk, '-I', products, '-I', modules,
              '-enable-experimental-feature', 'Lifetimes', '-enable-experimental-feature', 'LifetimeDependence',
              *sources, fixtures/'CleanupCustodyProbe.swift', fake_object, *objects, '-o', executable], receipts)
         text = run([executable], receipts)

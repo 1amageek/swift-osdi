@@ -3,7 +3,6 @@ public struct OSDIEvaluationContext: Sendable, Equatable {
     public let mode: OSDIEvaluationMode
     public let timeSeconds: Double
     public let noiseFrequencyHz: Double?
-    public let jacobianLayout: OSDIJacobianLayout
     /// The use of the model's limit functions.
     public let limiting: OSDILimitingRequest
     /// `true` if the model calculates its operating-point values.
@@ -11,10 +10,10 @@ public struct OSDIEvaluationContext: Sendable, Equatable {
     /// `true` if `analysis("nodeset")` holds in the model.
     public let isNodeset: Bool
 
-    /// A static evaluation at time zero with the matrices and without options.
+    /// A static evaluation at time zero without options.
     public static let dc = Self()
 
-    private init() { mode = .dc; timeSeconds = 0; noiseFrequencyHz = nil; jacobianLayout = .matrices
+    private init() { mode = .dc; timeSeconds = 0; noiseFrequencyHz = nil
         limiting = .disabled; includesOperatingPoint = false; isNodeset = false }
 
     /// Creates a context.
@@ -23,7 +22,6 @@ public struct OSDIEvaluationContext: Sendable, Equatable {
     ///   Only `.dc` and `.transientInitialization` accept the nodeset condition.
     public init(mode: OSDIEvaluationMode, timeSeconds: Double,
                 noiseFrequencyHz: Double? = nil,
-                jacobianLayout: OSDIJacobianLayout = .matrices,
                 limiting: OSDILimitingRequest = .disabled,
                 includesOperatingPoint: Bool = false,
                 isNodeset: Bool = false) throws(OSDIContractError) {
@@ -36,7 +34,6 @@ public struct OSDIEvaluationContext: Sendable, Equatable {
             }
         } else if noiseFrequencyHz != nil { throw .invalidEvaluationContext }
         self.mode = mode; self.timeSeconds = timeSeconds; self.noiseFrequencyHz = noiseFrequencyHz
-        self.jacobianLayout = jacobianLayout; self.limiting = limiting
-        self.includesOperatingPoint = includesOperatingPoint; self.isNodeset = isNodeset
+        self.limiting = limiting; self.includesOperatingPoint = includesOperatingPoint; self.isNodeset = isNodeset
     }
 }

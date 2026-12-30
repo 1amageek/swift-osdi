@@ -322,9 +322,8 @@ struct OSDIRealModelPrecisionTests {
 
     private func ordinary(model: inout OSDIPreparedModel, request: Request) throws -> [[UInt64]] {
         let previous: [Double] = []
-        return try OSDINativeModelEvaluator().evaluate(model: &model,
-            unknowns: request.candidateHigh.values.span, previousState: previous.span) {
-                [bits($0.f), bits($0.q), bits($0.g), bits($0.c)]
+        return try model.evaluate(.dc, unknowns: request.candidateHigh.values.span, previousState: previous.span) {
+                [bits($0.f), bits($0.q), bits($0.conductances), bits($0.capacitances)]
             }
     }
 
@@ -384,8 +383,7 @@ struct OSDIRealModelPrecisionTests {
             _ = try modelFact.read()
             let library = try await EvaluationArtifact(request.model.libraryPath).load()
             let preparation = try request.model.preparation()
-            var model = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: request.model.descriptorIndex, options: preparation)
+            var model = try library.makeModel(descriptorIndex: request.model.descriptorIndex, options: preparation)
             defer { model.close() }
             try #require(model.topology.stateCount == 0)
             let before = try ordinary(model: &model, request: request)
@@ -522,8 +520,7 @@ struct OSDIRealModelPrecisionTests {
             let library = try await EvaluationArtifact(request.model.libraryPath).load()
             try #require(library.reference.digest.hexadecimalValue == qualification.model.sha256)
             let preparation = try request.model.preparation()
-            var model = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: request.model.descriptorIndex, options: preparation)
+            var model = try library.makeModel(descriptorIndex: request.model.descriptorIndex, options: preparation)
             let before = try ordinary(model: &model, request: request)
             let factory = OSDINativePrecisionSessionPreparer()
             let program = try factory.snapshot(library: library, descriptorIndex: request.model.descriptorIndex,

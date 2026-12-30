@@ -56,7 +56,7 @@ import OSDIRuntime
         let library = try await load(URL(fileURLWithPath: path))
         guard let direct = direct_open(path, 300.15) else { throw Failure(detail: "Direct setup failed: \(path)") }
         defer { direct_close(direct) }
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: OSDIPreparationOptions(
+        var model = try library.makeModel(descriptorIndex: 0, options: OSDIPreparationOptions(
             parameters: [], simulationParameters: [], temperatureKelvin: 300.15,
             connectedTerminalCount: library.descriptors[0].terminalCount,
             limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 8_388_608, maximumDiagnosticCount: 256,
@@ -65,15 +65,14 @@ import OSDIRuntime
         guard Int(direct_unknowns(direct)) == unknownCount else { throw Failure(detail: "Topologies differ: \(path)") }
         let base = [0.7] + [Double](repeating: 0, count: unknownCount - 1)
         let previous = [Double](repeating: 0, count: model.topology.stateCount)
-        let evaluator = OSDINativeModelEvaluator()
-        let context = try OSDIEvaluationContext(mode: .transient, timeSeconds: 0, jacobianLayout: .entries)
+        let context = try OSDIEvaluationContext(mode: .transient, timeSeconds: 0)
         var x = base, sum = 0.0
 
         func run(_ count: Int) throws -> Double {
             let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
             for k in 0..<count {
                 x[0] = base[0] + Double(k & 7) * 1e-6
-                sum = try evaluator.evaluate(model: &model, context: context, unknowns: x.span, previousState: previous.span) { $0.f[0] }
+                sum = try model.evaluate(context, unknowns: x.span, previousState: previous.span) { $0.f[0] }
             }
             return Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / Double(count)
         }
@@ -87,7 +86,7 @@ import OSDIRuntime
         }
         // Both sides must calculate the same model: compare one exact point without the offsets of the loop.
         _ = direct_run(direct, base, 1)
-        let isEqual = try evaluator.evaluate(model: &model, context: context, unknowns: base.span, previousState: previous.span) { view in
+        let isEqual = try model.evaluate(context, unknowns: base.span, previousState: previous.span) { view in
             for index in 0..<view.f.count where view.f[index] != direct_residual(direct, UInt32(index)) { return false }
             return true
         }

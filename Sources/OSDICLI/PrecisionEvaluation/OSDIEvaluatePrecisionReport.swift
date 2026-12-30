@@ -115,13 +115,13 @@ struct OSDIEvaluatePrecisionReport: Codable {
     let workerReference: ArtifactReference?
     let numericProfileSHA256: String?
     let program: Program?
-    let prepared: OSDIEvaluateReport.Prepared?
+    let prepared: OSDIPrecisionPreparedReport?
     let evaluation: Evaluation?
     let rangeEvaluation: RangeEvaluation?
     let failure: Failure?
 
     init(binding: OSDIEvaluateReport.Binding?, input: OSDIEvaluatePrecisionRequest?, program: Program? = nil,
-         prepared: OSDIEvaluateReport.Prepared? = nil, evaluation: Evaluation? = nil,
+         prepared: OSDIPrecisionPreparedReport? = nil, evaluation: Evaluation? = nil,
          rangeEvaluation: RangeEvaluation? = nil, failure: Failure? = nil, rangeFailure: Bool = false) {
         let isRange = input?.isRange == true || rangeFailure
         schemaVersion = isRange ? 2 : 1

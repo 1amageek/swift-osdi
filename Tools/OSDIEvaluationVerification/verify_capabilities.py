@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify schema 3 CLI reports of compiled models against the independent direct ABI."""
+"""Verify point CLI reports of compiled models against the independent direct ABI."""
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,11 +8,10 @@ import os
 import shutil
 
 from build import digest, run, save
-from verify_families import exact, require
+from verify_families import exact, jacobian, outcome_names, require
 
 MODES = {'dc': 0, 'ac': 1, 'transient': 2, 'transientInitialization': 3, 'noise': 4}
 LIMITING = {'disabled': 0, 'initializing': 1, 'enabled': 2}
-OUTCOMES = {1: 'limited', 4: 'finishRequested', 8: 'stopRequested'}
 # The values of natures.va. The direct ABI reads the same table as the SDK, so it cannot show that
 # the compiler wrote a wrong range.
 NATURE_ATTRIBUTES = {
@@ -47,7 +46,7 @@ def check(point, args, receipts):
     pages = (size + 65_535) // 65_536
     context['operatingPoint'] = True
     request = {
-        'schemaVersion': 3, 'operation': 'evaluate', 'profile': 'complete-point', 'context': context,
+        'schemaVersion': 3, 'operation': 'evaluate', 'context': context,
         'limitFunctions': 'spice3', 'suppliesDelayHistory': True,
         'libraryPath': str(library), 'expectedSHA256': digest(library), 'expectedByteCount': size,
         'limits': {'maximumDescriptors': 64, 'maximumMetadataBytes': 16_777_216, 'maximumStorageBytes': 67_108_864},
@@ -62,26 +61,27 @@ def check(point, args, receipts):
         'previousState': point.get('states', [0] * reference['stateCount'])}
     request_path, report_path = args.output / f'{label}-request.json', args.output / f'{label}-report.json'
     save(request_path, request)
-    run([args.cli, 'evaluate', '--request', request_path, '--output', report_path], args.output, label + '-cli', receipts)
+    message = run([args.cli, 'evaluate', '--request', request_path, '--output', report_path], args.output, label + '-cli', receipts)
     report = json.loads(report_path.read_bytes())
     require(report['succeeded'], f'{label}: failed report')
     prepared, evaluation = report['prepared'], report['evaluation']
-    complete = evaluation['complete']
+    values = {**evaluation, **jacobian(report)}
     for field in ['f', 'q', 'g', 'c', 'nextState']:
-        exact(evaluation[field], reference[field], f'{label}.{field}')
+        exact(values[field], reference[field], f'{label}.{field}')
     exact(evaluation['noiseDensities'], [abs(value) for value in reference['noiseDensities']], f'{label}.noise')
-    exact(complete['resistiveLimitingCorrections'], reference['limitF'], f'{label}.limitF')
-    exact(complete['reactiveLimitingCorrections'], reference['limitQ'], f'{label}.limitQ')
-    require(complete['outcomes'] == [name for bit, name in OUTCOMES.items() if reference['modelFlags'] & bit],
-            f'{label}: outcomes {complete["outcomes"]}')
-    require(complete['operatingPoint'] == reference['operatingPoint'], f'{label}: operating point')
-    require(complete['noiseParameters'] == reference['noiseParameters'], f'{label}: noise parameters')
-    require([dict(d) for d in complete['delays']] ==
+    exact(evaluation['resistiveLimitingCorrections'], reference['limitF'], f'{label}.limitF')
+    exact(evaluation['reactiveLimitingCorrections'], reference['limitQ'], f'{label}.limitQ')
+    require(evaluation['outcomes'] == outcome_names(reference['modelFlags']), f'{label}: outcomes {evaluation["outcomes"]}')
+    stated = message.strip().partition('; outcomes: ')[2]
+    require(stated == ', '.join(evaluation['outcomes']), f'{label}: message {message!r}')
+    require(evaluation['operatingPoint'] == reference['operatingPoint'], f'{label}: operating point')
+    require(evaluation['noiseParameters'] == reference['noiseParameters'], f'{label}: noise parameters')
+    require([dict(d) for d in evaluation['delays']] ==
             [{k: v for k, v in d.items() if k.endswith('Seconds')} for d in reference['delays']], f'{label}: delays')
     require([[d['input']['positiveNodeIndex'], d['input'].get('negativeNodeIndex', 2**32 - 1), d['outputNodeIndex']]
-             for d in prepared['complete']['delays']] ==
+             for d in prepared['delays']] ==
             [[d['positive'], d['negative'], d['output']] for d in reference['delays']], f'{label}: delay nodes')
-    require([[i['positiveNodeIndex'], i.get('negativeNodeIndex', 2**32 - 1)] for i in prepared['complete']['inputs']]
+    require([[i['positiveNodeIndex'], i.get('negativeNodeIndex', 2**32 - 1)] for i in prepared['inputs']]
             == reference['inputs'], f'{label}: inputs')
     for table in ['natures', 'disciplines']:
         require(prepared['library'][table] == reference[table], f'{label}: {table}')
@@ -89,8 +89,8 @@ def check(point, args, receipts):
         names = [attribute['name'] for attribute in nature['attributes']]
         require(len(names) == len(set(names)), f'{label}: {nature["name"]} has an attribute of another entry')
     return {'label': label, 'librarySHA256': digest(library), 'context': context, 'status': 'passed',
-            'outcomes': complete['outcomes'], 'operatingPointCount': len(complete['operatingPoint']),
-            'noiseParameterCount': len(complete['noiseParameters']), 'natureCount': len(prepared['library']['natures']),
+            'outcomes': evaluation['outcomes'], 'operatingPointCount': len(evaluation['operatingPoint']),
+            'noiseParameterCount': len(evaluation['noiseParameters']), 'natureCount': len(prepared['library']['natures']),
             'requestSHA256': digest(request_path), 'reportSHA256': digest(report_path)}
 
 
@@ -168,9 +168,9 @@ def verify(args):
     observed = {nature['name']: nature['attributes'] for nature in reports['natures']['prepared']['library']['natures']}
     require(observed == NATURE_ATTRIBUTES, f'natures: {observed}')
     require(reports['nodeset-dc']['evaluation']['f'][0] == 2 * reports['no-nodeset']['evaluation']['f'][0], 'nodeset')
-    require(len(reports['delay']['evaluation']['complete']['delays']) == 1, 'delay')
+    require(len(reports['delay']['evaluation']['delays']) == 1, 'delay')
     require([source['kind'] for source in reports['noise']['prepared']['noiseSources']].count(2) == 1
-            and len(reports['noise']['evaluation']['complete']['noiseParameters']) == 2, 'noise source types')
+            and len(reports['noise']['evaluation']['noiseParameters']) == 2, 'noise source types')
     require(all(item['operatingPointCount'] > 0 for item in checks[len(capability_points(library)) + 1:]),
             'Every family declares operating-point values')
     summary = {'schema': 'osdi.capability-qualification.v1', 'status': 'passed', 'sourceSHA256': {name: digest(fixtures / f'{name}.va') for name in compiled},

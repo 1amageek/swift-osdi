@@ -5,12 +5,12 @@ import OSDIRuntime
 struct ConsumerSnapshot: Codable, Equatable {
     let f: [Double]
     let q: [Double]
-    let g: [Double]
-    let c: [Double]
+    let conductances: [Double]
+    let capacitances: [Double]
     let nextState: [Double]
 
     static func capture(_ view: borrowing OSDIEvaluationView) -> Self {
-        Self(f: copy(view.f), q: copy(view.q), g: copy(view.g), c: copy(view.c),
+        Self(f: copy(view.f), q: copy(view.q), conductances: copy(view.conductances), capacitances: copy(view.capacitances),
              nextState: copy(view.nextState))
     }
 

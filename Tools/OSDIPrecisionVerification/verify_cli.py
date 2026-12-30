@@ -206,10 +206,10 @@ def main():
         assert report['succeeded'] is False and 'failure' in report
         assert report.get('program') is None and report.get('evaluation') is None
         assert not list(staging.iterdir()), (mutation, list(staging.iterdir()))
-    # Preserve the unchanged ordinary schema/profile on the same model and executable.
-    value = ordinary(args.model); path = args.output_dir / 'ordinary-request.json'; save(path, value)
+    # The ordinary command must accept the same model with the same executable.
+    value = ordinary(args.model); value['schemaVersion'] = 3; del value['profile']; path = args.output_dir / 'ordinary-request.json'; save(path, value)
     command, report = run(args.executable, path, args.output_dir / 'ordinary-report.json', 'evaluate')
-    commands.append(command); assert command['exitCode'] == 0 and report['schemaVersion'] == 1
+    commands.append(command); assert command['exitCode'] == 0 and report['schemaVersion'] == 3
     assert report['stage'] == 'osdi-preparation' and report.get('evaluation') is None
     if args.family_requests:
         for family in ['bulk', 'cmg', 'img', 'soi']:

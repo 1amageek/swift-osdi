@@ -104,26 +104,80 @@ struct OSDIEvaluateReport: Codable {
             positiveNodeIndex = value.positiveNodeIndex; negativeNodeIndex = value.negativeNodeIndex
         }
     }
+    struct Input: Codable {
+        let positiveNodeIndex: Int
+        let negativeNodeIndex: Int?
+        init(_ input: OSDIModelInput) { positiveNodeIndex = input.positiveNodeIndex; negativeNodeIndex = input.negativeNodeIndex }
+    }
+    struct Delay: Codable {
+        let input: Input
+        let outputNodeIndex: Int
+        let hasMaximumDelay: Bool
+    }
+    struct Entry: Codable {
+        let equationNodeIndex: Int
+        let unknownNodeIndex: Int
+        let structure: UInt32
+    }
+    struct NamedValue: Codable {
+        let name: String
+        let value: OSDIEvaluateRequest.Value
+    }
+    struct DelayValue: Codable {
+        let delaySeconds: Double
+        let maximumDelaySeconds: Double?
+    }
+    struct NoiseParameters: Codable {
+        let index: Int
+        let power: Double
+        let exponent: Double
+    }
     struct Evaluation: Codable {
+        let outcomes: [String]
         let f: [Double]
         let q: [Double]
-        let g: [Double]
-        let c: [Double]
+        /// One value for each of `Prepared.jacobianEntries`.
+        let conductances: [Double]
+        /// One value for each of `Prepared.jacobianEntries`.
+        let capacitances: [Double]
         let nextState: [Double]
-        let noiseDensities: [Double]?
+        let noiseDensities: [Double]
+        let noiseParameters: [NoiseParameters]
         let maximumTimestep: Double?
-        let modelFlags: UInt32
+        let operatingPoint: [NamedValue]?
+        let resistiveLimitingCorrections: [Double]
+        let reactiveLimitingCorrections: [Double]
+        let delays: [DelayValue]
         let diagnostics: [Diagnostic]
-        let complete: OSDICompleteReport.Evaluation?
     }
     struct Prepared: Codable {
-        let noiseSources: [NoiseSource]?
+        let library: OSDILibraryReport
         let topology: Topology
+        let inputs: [Input]
+        let delays: [Delay]
+        let jacobianEntries: [Entry]
+        let noiseSources: [NoiseSource]
         let parameterMetadata: [ParameterInfo]
         let resolvedParameters: [ResolvedParameter]
+        let setupOutcomes: [String]
         let diagnostics: [Diagnostic]
-        let library: OSDICompleteReport.Library?
-        let complete: OSDICompleteReport.Prepared?
+
+        init(_ model: borrowing OSDIPreparedModel, library: borrowing OSDILibrary) {
+            self.library = .init(library)
+            topology = .init(model.topology)
+            inputs = model.topology.inputs.map(Input.init)
+            delays = model.topology.delays.map {
+                Delay(input: Input($0.input), outputNodeIndex: $0.outputNodeIndex, hasMaximumDelay: $0.hasMaximumDelay)
+            }
+            jacobianEntries = model.jacobianEntries.map {
+                Entry(equationNodeIndex: $0.equationNodeIndex, unknownNodeIndex: $0.unknownNodeIndex, structure: $0.structure.rawValue)
+            }
+            noiseSources = model.noiseSources.map(NoiseSource.init)
+            parameterMetadata = model.parameterMetadata.map(ParameterInfo.init)
+            resolvedParameters = model.resolvedParameters.map(ResolvedParameter.init)
+            setupOutcomes = names(model.setupOutcomes)
+            diagnostics = model.diagnostics.map(Diagnostic.init)
+        }
     }
     struct Failure: Codable {
         let reason: String
@@ -153,12 +207,18 @@ struct OSDIEvaluateReport: Codable {
     init(succeeded: Bool, requestBinding: Binding?, input: OSDIEvaluateRequest?,
          descriptor: Descriptor? = nil, prepared: Prepared? = nil,
          evaluation: Evaluation? = nil, failure: Failure? = nil) {
-        schemaVersion = input?.schemaVersion ?? 1; toolVersion = schemaVersion == 1 ? "swift-osdi/S2-schema1" : schemaVersion == 2 ? "swift-osdi/S4-schema2" : "swift-osdi/3-schema3"; osdiABIVersion = "0.4"
+        schemaVersion = OSDIEvaluateRequest.supportedSchemaVersion; toolVersion = "swift-osdi/3"; osdiABIVersion = "0.4"
         stage = input?.operation == "prepare" ? "osdi-preparation" : "osdi-point-evaluation"
         self.succeeded = succeeded
         self.requestBinding = requestBinding; self.input = input
         artifactBinding = input.map { Binding(sha256: $0.expectedSHA256, byteCount: $0.expectedByteCount) }
         self.descriptor = descriptor; self.prepared = prepared
         self.evaluation = evaluation; self.failure = failure
+    }
+
+    /// The names of the reports that the model made.
+    static func names(_ outcomes: OSDIEvaluationOutcomes) -> [String] {
+        [(OSDIEvaluationOutcomes.limited, "limited"), (.finishRequested, "finishRequested"), (.stopRequested, "stopRequested")]
+            .filter { outcomes.contains($0.0) }.map(\.1)
     }
 }

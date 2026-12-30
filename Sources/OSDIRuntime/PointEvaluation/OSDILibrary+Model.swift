@@ -1,15 +1,16 @@
 import COSDI
 import OSDIContracts
 
-/// Prepares the selected generated model once, preserving its parameter and topology semantics.
-public struct OSDINativeModelPreparer: OSDIModelPreparing {
-    public init() {}
-
-    public func prepare(library: borrowing OSDILibrary, descriptorIndex: Int,
-                        options: borrowing OSDIPreparationOptions) throws(OSDIError) -> OSDIPreparedModel {
-        guard library.descriptors.indices.contains(descriptorIndex) else { throw .invalidRange }
-        let descriptor = library.descriptors[descriptorIndex]
-        let lease = try library.owner.acquireLease(descriptor: descriptor)
+extension OSDILibrary {
+    /// Makes a model of the selected descriptor and runs its parameter and instance setup.
+    ///
+    /// The model keeps the library open until the model closes.
+    ///
+    /// - Throws: `OSDIError.invalidRange` for an unknown descriptor, or the reason why the setup failed.
+    public func makeModel(descriptorIndex: Int, options: borrowing OSDIPreparationOptions) throws(OSDIError) -> OSDIPreparedModel {
+        guard descriptors.indices.contains(descriptorIndex) else { throw .invalidRange }
+        let descriptor = descriptors[descriptorIndex]
+        let lease = try owner.acquireLease(descriptor: descriptor)
         let bridge = try OSDIPreparationBridge(options: options)
         var evaluator: OpaquePointer?
         var error = cs_osdi_error()
@@ -31,7 +32,7 @@ public struct OSDINativeModelPreparer: OSDIModelPreparing {
             return OSDIPreparedModel(handle: evaluator, lease: consume lease, topology: snapshot.topology,
                 jacobianEntries: snapshot.jacobianEntries, noiseSources: snapshot.noiseSources,
                 parameterMetadata: snapshot.parameters, resolvedParameters: snapshot.resolved, setupOutcomes: snapshot.setupOutcomes,
-                diagnostics: snapshot.diagnostics, limits: options.limits, preparation: copy options, modelReference: library.reference)
+                diagnostics: snapshot.diagnostics, limits: options.limits, preparation: copy options, modelReference: reference)
         } catch {
             cs_osdi_evaluator_destroy(evaluator)
             throw error

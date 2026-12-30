@@ -46,7 +46,7 @@ difference checks are retained; the added points bring the total to 1204. A sepa
 default-profile compilation of that same auxiliary source must reproduce the old
 pruning failure and is excluded from qualified positive points.
 
-Raw N-element F/Q and row-major N*N G/C, descriptor node order, dense collapse map,
+Raw N-element F/Q, the Jacobian entries expanded to the row-major N*N G/C of the reference, descriptor node order, dense collapse map,
 parameter values/types/scopes/aliases/given flags and temperature are compared.
 Topology inputs use the independent oracle's active ordering, including all surviving
 internal unknowns. Collapsed finite differences perturb only alias-consistent active

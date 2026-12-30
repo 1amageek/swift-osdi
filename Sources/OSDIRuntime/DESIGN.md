@@ -33,7 +33,9 @@ PointEvaluation -> shared image lease + native setup/eval + raw F/Q/G/C views
 
 One Mutex protects owner state and lease count on every compiled host. Foreign
 loader calls and client closures run outside the lock. Buffer addresses remain
-stable until storage destruction. Only a successfully prepared point session exposes evaluation.
+stable until storage destruction. Only a model that `OSDILibrary.makeModel` returns can be
+evaluated. The point API has concrete types: each has one implementation, and a client cannot
+construct their results.
 
 ## State, Ownership, and Lifecycle
 

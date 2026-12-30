@@ -1,18 +1,16 @@
 import COSDI
 import OSDIContracts
 
-/// Scoped native buffers; F/Q use raw nodes and G/C are raw-node row-major matrices.
-///
-/// `g` and `c` are empty if the context asks only for the entries.
+/// The result of one evaluation, valid only while the evaluation lends it.
 public struct OSDIEvaluationView: ~Escapable {
+    /// The resistive residual of each raw node.
     public let f: Span<Double>
+    /// The charge or flux of each raw node.
     public let q: Span<Double>
-    public let g: Span<Double>
-    public let c: Span<Double>
-    /// The value of `g` at each entry of `OSDIPreparedModel.jacobianEntries`.
-    public let entryConductances: Span<Double>
-    /// The value of `c` at each entry of `OSDIPreparedModel.jacobianEntries`.
-    public let entryCapacitances: Span<Double>
+    /// The derivative of `f` at each entry of `OSDIPreparedModel.jacobianEntries`; every other derivative is zero.
+    public let conductances: Span<Double>
+    /// The derivative of `q` at each entry of `OSDIPreparedModel.jacobianEntries`; every other derivative is zero.
+    public let capacitances: Span<Double>
     public let nextState: Span<Double>
     public let noiseDensities: Span<Double>
     public let maximumTimestep: Double?
@@ -30,15 +28,13 @@ public struct OSDIEvaluationView: ~Escapable {
     private let facts: OSDIEvaluationFacts
     private let nativeDiagnostics: UnsafePointer<cs_osdi_diagnostic>?
 
-    @_lifetime(copy f, copy q, copy g, copy c, copy entryConductances, copy entryCapacitances, copy nextState, copy noiseDensities, copy resistiveLimitingCorrections, copy reactiveLimitingCorrections)
-    internal init(f: Span<Double>, q: Span<Double>, g: Span<Double>, c: Span<Double>,
-                  entryConductances: Span<Double>, entryCapacitances: Span<Double>,
+    @_lifetime(copy f, copy q, copy conductances, copy capacitances, copy nextState, copy noiseDensities, copy resistiveLimitingCorrections, copy reactiveLimitingCorrections)
+    internal init(f: Span<Double>, q: Span<Double>, conductances: Span<Double>, capacitances: Span<Double>,
                   nextState: Span<Double>, noiseDensities: Span<Double>, maximumTimestep: Double?, outcomes: OSDIEvaluationOutcomes,
                   resistiveLimitingCorrections: Span<Double>, reactiveLimitingCorrections: Span<Double>, diagnosticCount: Int,
                   nativeDiagnostics: UnsafePointer<cs_osdi_diagnostic>?, nativeDelays: UnsafePointer<cs_osdi_delay_value>?,
                   evaluator: OpaquePointer, facts: OSDIEvaluationFacts) {
-        self.f = f; self.q = q; self.g = g; self.c = c
-        self.entryConductances = entryConductances; self.entryCapacitances = entryCapacitances; self.nextState = nextState
+        self.f = f; self.q = q; self.conductances = conductances; self.capacitances = capacitances; self.nextState = nextState
         self.noiseDensities = noiseDensities; self.maximumTimestep = maximumTimestep
         self.outcomes = outcomes; self.resistiveLimitingCorrections = resistiveLimitingCorrections
         self.reactiveLimitingCorrections = reactiveLimitingCorrections; self.diagnosticCount = diagnosticCount

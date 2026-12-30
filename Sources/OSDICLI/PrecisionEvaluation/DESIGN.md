@@ -16,7 +16,7 @@ Numerical interpretation and process ownership remain in Runtime and the worker.
 | Design | Relationship | Contract Used | Summary | Cautions |
 |---|---|---|---|---|
 | [Runtime precision](../../OSDIRuntime/PrecisionExecution/DESIGN.md) | depends on | Exact session and borrowed output | Sole process owner | No ordinary fallback |
-| [Point command](../PointEvaluation/DESIGN.md) | depends on | Internal request values, bindings and topology/report projections | Shared schema vocabulary | Point component owns the reused definitions |
+| [Point command](../PointEvaluation/DESIGN.md) | depends on | Internal request values, bindings and topology/report projections | Shared value types | The point component owns the reused values. This component owns the format of `model` and `prepared`, so a change of the point format does not change precision files |
 
 ## Architecture
 

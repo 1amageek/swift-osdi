@@ -3,7 +3,7 @@
 ## Purpose and Scope
 
 Parent: [OSDICLI](../DESIGN.md). No children. Own the S2 host-only point
-preparation/evaluation CLI and its versioned input/result serialization.
+preparation/evaluation CLI and its input/result serialization.
 
 ## Responsibilities and Boundaries
 
@@ -23,30 +23,38 @@ CLI does not assign internal unknowns, solve a circuit or commit next state.
 ## Architecture
 
 ```text
-exact JSON bytes -> request SHA-256 + decoded input -> public exact artifact load
- -> prepare fixed dc-static-point profile -> topology/parameter/diagnostic facts
+exact JSON bytes -> request SHA-256 + schema version check + decoded input
+ -> public exact artifact load -> prepared topology/parameter/diagnostic facts
    -> operation prepare: preparation-only report
-   -> operation evaluate: check explicit M unknowns / previous state
-      -> owned raw N F/Q and row-major N*N G/C + diagnostics/next-state report
+   -> operation evaluate: check explicit M unknowns / previous state / context
+      -> owned raw N F/Q, Jacobian entry values and the other results
  -> prepared close -> library close -> source close/wait -> atomic JSON save/reload
 ```
 
 ## Contracts and Invariants
 
-Schema version 1 requires an explicit `operation` of `prepare` or `evaluate` and
-explicit load/read/evaluation budgets. `prepare` publishes setup facts at stage
-`osdi-preparation` with no numerical result. `evaluate` additionally requires
-explicit `localUnknowns` and `previousState` arrays; the preparation report enables
-the caller to discover their dimensions/order without guessing internal values. The only accepted
-profile is `dc-static-point`: F/Q/G/C with DC/static flags and time zero.
-Parameter types and scope remain explicit. Schemas 1 and 2 never request limiting,
-operating-point values or delay history; schema 3 does.
+There is one request format, schema version 3. The version is read before the other fields, so
+a request of another version fails with `unsupported_schema` and not with a missing field.
 
-The report binds exact request bytes by SHA-256/byte count, repeats the decoded
-input and exact model identity, and records the tool schema version, prepared
-parameter facts, raw node nature/units/mapping, inputs, outputs and model flags.
-Raw output dimensions remain descriptor N and N*N; input dimensions are prepared
-active M and state count. Candidate next state is not automatically accepted.
+| Field | Rule |
+|---|---|
+| `operation` | `prepare` or `evaluate` |
+| `context` | Required for `evaluate`: `mode`, `timeSeconds` and, for noise, `noiseFrequencyHz`. Optional: `limiting`, `operatingPoint`, `nodeset` |
+| `localUnknowns`, `previousState` | Required for `evaluate`; a preparation report gives their dimensions and order |
+| `limitFunctions` | Absent or `spice3` |
+| `suppliesDelayHistory` | States the obligation of the caller; absent means `false` |
+
+Load, read and evaluation budgets are always explicit. Parameter types and scope remain
+explicit. No request falls back to DC.
+
+The report binds exact request bytes by SHA-256/byte count, repeats the decoded input and exact
+model identity. `prepared` has the facts of the library and the model, and `evaluation` has the
+results. `conductances` and `capacitances` follow the order of `prepared.jacobianEntries`.
+`setupOutcomes` and `outcomes` name the `$finish`, `$stop` and limiting reports of the model. A
+report with an outcome is successful, and the final message of the command names the outcome,
+because the caller decides whether the analysis ends. A failure keeps the native `modelFlags`,
+which can hold unknown bits. A nonfinite operating-point value is written as text, because JSON
+has no such number. Candidate next state is not automatically accepted.
 
 ## State, Ownership, and Lifecycle
 
@@ -57,7 +65,7 @@ retain failure status and primary/secondary diagnostics.
 
 ## Failure, Concurrency, and Constraints
 
-Invalid request, profile, parameter type/scope, Kelvin temperature and vector size
+Invalid request, parameter type/scope, Kelvin temperature and vector size
 exit nonzero with structured diagnostics. Native setup/evaluation and resource
 failures preserve native status and setup/model flags. JSON write or round-trip
 verification failure also exits nonzero. Native calls require trusted conforming
@@ -70,23 +78,5 @@ single exact BSIM artifact. Compare saved/reloaded CLI F/Q/G/C, maps, parameter
 facts and failure reports with public API and direct ABI evidence. Existing
 `osdi inspect` remains unchanged. Schema changes require this design, README and
 CLI integration evidence to be updated together.
-
-## Complete Point Schema
-
-Schema 3 with the profile `complete-point` exposes every capability of the point API.
-`limitFunctions` is absent or `spice3`. `suppliesDelayHistory` states the obligation of the
-caller. The context adds `limiting`, `operatingPoint` and `nodeset`. The report adds the
-outcomes, limiting corrections, operating-point values, delays, noise parameters, inputs,
-natures and disciplines. A nonfinite operating-point value is written as text, because JSON
-has no such number.
-
-## S4 Dynamic Schema
-
-Schema 1 and dc-static-point input/output defaults remain unchanged. Schema 2
-uses profile dynamic-point and an explicit context (mode, timeSeconds and optional
-noiseFrequencyHz), retains prepared noise metadata and returns density values and
-optional maximumTimestep. JSON materialization remains the external output boundary.
-Requests and reports bind exact bytes and generated artifacts as before; normal
-JSON decoding verifies saved reports. Dynamic input never silently falls back to DC.
 
 Precision requests and reports are owned by the sibling [PrecisionEvaluation](../PrecisionEvaluation/DESIGN.md) component.

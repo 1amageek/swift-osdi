@@ -68,10 +68,8 @@ absent ABI residual fields are exactly zero. The native Jacobian loaders add
 through stable bound pointers, with reactive alpha one, into one value for each
 position that the descriptor declares. Repeated descriptor entries share the value
 of their position. Preparation publishes the unique positions in ascending
-row-major order. The values are zeroed before each additive load. The context
-selects the layout: `matrices` also copies the values into raw row-major N-by-N
-G and C, whose other positions are always zero; `entries` returns no matrices, so
-its cost does not depend on N squared. These raw
+row-major order. The values are zeroed before each additive load. No matrix
+is stored, so memory and time do not depend on N squared. These raw
 values are not circuit-assembled results; the separate map defines their relation
 to active unknowns. Names, units, nature references and flow tags preserve native
 metadata. Packed array-writer capacities and ordering are not used for evaluation.
@@ -116,7 +114,7 @@ consumer regressions; the [independent oracle](../../../Tools/OSDIEvaluationVeri
 owns direct-ABI and finite-difference evidence.
 
 Real generated RC and BSIM-BULK 107.2.1 fixtures own setup/eval compatibility,
-typed assignments, collapse mapping, scalar outputs and raw matrix behavior.
+typed assignments, collapse mapping, scalar outputs and raw Jacobian behavior.
 Independent raw-C, analytic RC and finite-difference evidence own numerical
 qualification. Failure fixtures own setup errors, return flags, nonfinite values,
 mismatched arrays, missing delay history and budget refusal. Native sanitizer checks own buffer,

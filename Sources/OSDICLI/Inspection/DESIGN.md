@@ -3,7 +3,7 @@
 ## Purpose and Scope
 
 Parent: [OSDICLI](../DESIGN.md). No children. Own a host-only inspection CLI for
-S1's public artifact/library/storage path; it is not a circuit simulator.
+S1's public artifact/library path; it is not a circuit simulator.
 
 ## Responsibilities and Boundaries
 
@@ -15,13 +15,13 @@ replace a digest, initialize model physics or select a circuit solver.
 
 | Design | Relationship | Contract Used | Summary | Cautions |
 |---|---|---|---|---|
-| [Runtime](../../OSDIRuntime/DESIGN.md) | depends on | load/storage/close | Actual public path | Metadata/storage success is not model evaluation |
+| [Runtime](../../OSDIRuntime/DESIGN.md) | depends on | load/close | Actual public path | Metadata success is not model evaluation |
 | [Foundation](../../../../CircuiteFoundation/DESIGN.md) | depends on | Local exact artifact source | Bounded acquisition | Caller supplies expected digest/size and budgets |
 
 ## Architecture
 
 ```text
-JSON request(schema1) -> exact local source -> load -> optional storage check
+JSON request (schema 2) -> exact local source -> load
   -> explicit library/source close -> atomic JSON report
 failure -> structured report + nonzero exit
 ```
@@ -29,8 +29,7 @@ failure -> structured report + nonzero exit
 ## Contracts and Invariants
 
 All budgets and the expected identity come from the request. Reports bind digest,
-size and descriptor stride. verifyStorage checks zeroing through public borrowed
-views; it does not execute model equations. No result pointer is serialized.
+size and descriptor stride. No model equation runs. No result pointer is serialized.
 
 ## Failure, Concurrency, and Constraints
 

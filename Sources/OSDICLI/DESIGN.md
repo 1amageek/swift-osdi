@@ -19,8 +19,8 @@ compilation, circuit solving and accepted simulation history remain external.
 |---|---|---|---|---|
 | [Runtime](../OSDIRuntime/DESIGN.md) | depends on | Artifact admission, preparation, evaluation, close | Native execution owner | Preserve cleanup failures |
 | [Contracts](../OSDIContracts/DESIGN.md) | depends on | Values, budgets and diagnostics | Caller inputs | No default identity or unknowns |
-| [Inspection](Inspection/DESIGN.md) | child | Schema 1 request/report | Metadata and zeroed storage | No model evaluation |
-| [PointEvaluation](PointEvaluation/DESIGN.md) | child | Point schemas 1/2 | Preparation and raw point results | No circuit solution |
+| [Inspection](Inspection/DESIGN.md) | child | Schema 2 request/report | Metadata | No model evaluation |
+| [PointEvaluation](PointEvaluation/DESIGN.md) | child | Point schema 3 | Preparation and raw point results | No circuit solution |
 | [PrecisionEvaluation](PrecisionEvaluation/DESIGN.md) | child | Precision schemas 1/2 | Explicit isolated precision requests | Exact worker/profile required |
 
 ## Architecture
@@ -33,7 +33,8 @@ osdi <subcommand> --request INPUT --output REPORT
 
 ## Contracts and Invariants
 
-Subcommands preserve existing JSON schemas and exact request-byte identities.
+Each subcommand owns its JSON format. `OSDIRequestFormat` reads the version of an inspection
+or point request before its other fields, so an earlier format fails with `unsupported_schema`.
 Only the executable composition root exits the process. Child commands return a
 success flag after report handling and explicit cleanup. Root and command help
 must succeed; absent/unknown commands and invalid options fail. Ordinary command

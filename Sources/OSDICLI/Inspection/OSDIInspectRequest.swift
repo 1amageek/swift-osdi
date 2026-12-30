@@ -1,6 +1,8 @@
 import Foundation
 
 struct OSDIInspectRequest: Decodable {
+    static let supportedSchemaVersion = 2
+
     struct Limits: Decodable {
         let maximumDescriptors: UInt32
         let maximumMetadataBytes: UInt64
@@ -19,5 +21,4 @@ struct OSDIInspectRequest: Decodable {
     let expectedByteCount: UInt64
     let limits: Limits
     let readBudget: ReadBudget
-    let verifyStorage: Bool
 }

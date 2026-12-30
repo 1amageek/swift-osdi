@@ -49,7 +49,7 @@ public struct OSDILibrary: Sendable {
     }
 
     /// Retains the image until this exclusive storage has freed all native bytes.
-    public func makeStorage(descriptorIndex: Int) throws(OSDIError) -> OSDIStorage {
+    package func makeStorage(descriptorIndex: Int) throws(OSDIError) -> OSDIStorage {
         guard descriptors.indices.contains(descriptorIndex) else { throw .invalidRange }
         let lease = try owner.acquireLease(descriptor: descriptors[descriptorIndex])
         return try OSDIStorage(lease: consume lease, maximumByteCount: limits.maximumStorageBytes)

@@ -239,7 +239,7 @@ struct OSDIPrecisionConstitutiveActualModelTests {
             defer { do { try library.close() } catch { Issue.record("Actual library cleanup: \(error)") } }
             try #require(library.reference.digest.hexadecimalValue == point.model.expectedSHA256)
             let preparation = try point.model.preparation()
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: point.model.descriptorIndex, options: preparation)
+            var model = try library.makeModel(descriptorIndex: point.model.descriptorIndex, options: preparation)
             defer { model.close() }
             let factory = OSDINativePrecisionSessionPreparer()
             let program = try factory.snapshot(library: library, descriptorIndex: point.model.descriptorIndex, model: model, preparation: preparation,

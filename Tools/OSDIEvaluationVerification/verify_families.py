@@ -10,6 +10,7 @@ from build import digest, run, save
 
 
 FAMILIES = {'bsim', 'cmg', 'img', 'soi', 'soi101'}
+OUTCOMES = {1: 'limited', 4: 'finishRequested', 8: 'stopRequested'}
 CONTEXTS = [('dc', 0, 0, None), ('ac', 1, 0, None),
             ('transientInitialization', 3, 0, None), ('transient', 2, 1e-8, None),
             ('noise', 4, 0, 100), ('noise', 4, 0, 1e6)]
@@ -24,7 +25,7 @@ def exact(actual, expected, label):
     require(len(actual) == len(expected), f'{label}: dimension mismatch')
     zero_canonicalizations = []
     for index, (a, b) in enumerate(zip(actual, expected)):
-        # Ordinary schema 2 uses JSON numbers; its encoder canonicalizes signed zero.
+        # Point reports use JSON numbers; its encoder canonicalizes signed zero.
         # The precision schema carries explicit bit patterns and has a stronger contract.
         same_bits = struct.pack('!d', a) == struct.pack('!d', b)
         require(math.isfinite(a) and math.isfinite(b) and
@@ -33,6 +34,29 @@ def exact(actual, expected, label):
         if not same_bits:
             zero_canonicalizations.append({'field': label, 'index': index})
     return zero_canonicalizations
+
+
+def jacobian(report):
+    """Expand the entries of a report to the matrices of the direct ABI.
+
+    Every position without an entry is zero, so the comparison finds an entry that is absent."""
+    entries, count = report['prepared']['jacobianEntries'], len(report['prepared']['topology']['nodes'])
+    positions = [(entry['equationNodeIndex'], entry['unknownNodeIndex']) for entry in entries]
+    require(positions == sorted(set(positions)), 'Jacobian entries must be unique and in row-major order')
+    matrices = {}
+    for name, field in [('g', 'conductances'), ('c', 'capacitances')]:
+        values = report['evaluation'][field]
+        require(len(values) == len(entries), f'{field}: one value for each entry')
+        matrices[name] = [0.0] * (count * count)
+        for (row, column), value in zip(positions, values):
+            matrices[name][row * count + column] = value
+    return matrices
+
+
+def outcome_names(flags):
+    """Name the reports of a model; every other flag would be a failure."""
+    require(flags & ~sum(OUTCOMES) == 0, f'Unexpected model flags {flags}')
+    return [name for bit, name in OUTCOMES.items() if flags & bit]
 
 
 def verify(args):
@@ -92,7 +116,7 @@ def verify(args):
             if frequency is not None:
                 context['noiseFrequencyHz'] = frequency
             request = {
-                'schemaVersion': 2, 'operation': 'evaluate', 'profile': 'dynamic-point',
+                'schemaVersion': 3, 'operation': 'evaluate',
                 'context': context, 'libraryPath': str(library), 'expectedSHA256': fact['sha256'],
                 'expectedByteCount': size,
                 'limits': {'maximumDescriptors': 64, 'maximumMetadataBytes': 16_777_216,
@@ -152,13 +176,14 @@ def verify(args):
                             f'{label}: parameter {parameter["index"]} {scope}')
             evaluation = report['evaluation']
             zero_canonicalizations = []
+            values = {**evaluation, **jacobian(report)}
             for field in ['f', 'q', 'g', 'c', 'nextState']:
-                zero_canonicalizations.extend(exact(evaluation[field], reference[field], f'{label}.{field}'))
+                zero_canonicalizations.extend(exact(values[field], reference[field], f'{label}.{field}'))
             exact(evaluation['noiseDensities'], [abs(value) for value in reference['noiseDensities']],
                   f'{label}.fixedBiasPSD')
-            require(evaluation['modelFlags'] == reference['modelFlags'] and
+            require(evaluation['outcomes'] == outcome_names(reference['modelFlags']) and
                     evaluation.get('maximumTimestep') == reference.get('maximumTimestep'),
-                    f'{label}: flags or timestep bound')
+                    f'{label}: outcomes or timestep bound')
             require(len(report['prepared']['noiseSources']) == len(evaluation['noiseDensities'])
                     if mode == 'noise' else not evaluation['noiseDensities'], f'{label}: noise dimensions')
             signed_noise = [{'index': index, 'rawSignedValue': value, 'source': reference['noiseSources'][index]}
@@ -170,7 +195,7 @@ def verify(args):
     summary = {'schema': 'osdi.ordinary-cli-qualification.v1', 'status': 'passed',
                'manifestSHA256': digest(args.manifest), 'cliSHA256': digest(args.cli),
                'oracleSHA256': digest(args.oracle), 'caseCount': len(points),
-               'persistenceScope': 'Ordinary schema 2 JSON numbers retain finite nonzero binary64 bits; signed zero is numerically equal and encoder-canonicalized. API bits and precision explicit bit patterns are checked separately.',
+               'persistenceScope': 'Point report JSON numbers retain finite nonzero binary64 bits; signed zero is numerically equal and encoder-canonicalized. API bits and precision explicit bit patterns are checked separately.',
                'requiredLibraryIDs': sorted(required_families),
                'excludedLibraryIDs': sorted(set(libraries) - required_families),
                'toolSHA256': digest(__file__),

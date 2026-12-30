@@ -152,13 +152,13 @@ let package = Package(
 
 
 def request(library):
-    return {'schemaVersion': 2, 'operation': 'evaluate', 'libraryPath': str(library),
+    return {'schemaVersion': 3, 'operation': 'evaluate', 'libraryPath': str(library),
             'expectedSHA256': sha(library), 'expectedByteCount': library.stat().st_size,
             'limits': {'maximumDescriptors': 16, 'maximumMetadataBytes': 16777216, 'maximumStorageBytes': 16777216},
             'readBudget': {'maximumPageByteCount': 65536, 'maximumTotalByteCount': 16777216,
                            'maximumPageCount': 4096, 'maximumWorkUnitCount': 8192,
                            'maximumDurationNanoseconds': 5000000000},
-            'descriptorIndex': 0, 'profile': 'dynamic-point', 'parameters': [], 'simulationParameters': [],
+            'descriptorIndex': 0, 'parameters': [], 'simulationParameters': [],
             'temperatureKelvin': 300.15, 'connectedTerminalCount': 1,
             'evaluationLimits': {'maximumWorkspaceBytes': 8388608, 'maximumDiagnosticCount': 256,
                                  'maximumDiagnosticBytes': 65536, 'maximumStringBytes': 65536},
@@ -328,20 +328,36 @@ def verify(args, runner):
         else:
             require(rejected['reason'] == 'invalid_command', 'Root command lost structured selection diagnostics')
     inspection = request(libraries[0])
-    inspection['schemaVersion'] = 1
-    inspection['verifyStorage'] = True
+    inspection['schemaVersion'] = 2
     inspect_input = runner.scratch / 'inspect-request.json'
     inspect_output = runner.scratch / 'inspect-report.json'
     save(inspect_input, inspection)
     runner.run([cli, 'inspect', '--request', inspect_input, '--output', inspect_output])
     inspected = round_trip(inspect_output)
-    require(inspected['succeeded'] is True and inspected['storageVerified'] is True
+    require(inspected['succeeded'] is True
             and inspected['descriptors'][0]['name'] == 'protocol_transport',
-            'Inspection command did not execute native storage admission')
+            'Inspection command did not read the native descriptors')
     inspection['expectedSHA256'] = '0' * 64
     save(inspect_input, inspection)
     runner.run([cli, 'inspect', '--request', inspect_input, '--output', inspect_output], expected=1)
     require(round_trip(inspect_output)['succeeded'] is False, 'Inspection accepted an incorrect artifact identity')
+    # A request of an earlier format fails for its version, before the absent library is opened.
+    for command, supported, versions in [('evaluate', 3, (1, 2, 4)), ('inspect', 2, (1, 3))]:
+        for version in versions:
+            request_path = runner.scratch / f'{command}-schema{version}-request.json'
+            report_path = runner.scratch / f'{command}-schema{version}-report.json'
+            save(request_path, {'schemaVersion': version, 'libraryPath': '/absent.osdi'})
+            runner.run([cli, command, '--request', request_path, '--output', report_path], expected=1)
+            refused = round_trip(report_path)
+            require((refused['failure'] if command == 'evaluate' else refused)['reason'] == 'unsupported_schema'
+                    and refused['schemaVersion'] == supported, f'{command} accepted schema {version}')
+    without_context = request(libraries[0])
+    del without_context['context']
+    save(runner.scratch / 'no-context-request.json', without_context)
+    runner.run([cli, 'evaluate', '--request', runner.scratch / 'no-context-request.json',
+                '--output', runner.scratch / 'no-context-report.json'], expected=1)
+    require(round_trip(runner.scratch / 'no-context-report.json')['failure']['reason'] == 'invalid_request',
+            'Evaluation without a context was admitted')
     for name, library, expected_exit in [('state', libraries[0], 0), ('fatal', libraries[1], 1)]:
         value = request(library)
         request_path = runner.scratch / f'{name}-request.json'
@@ -355,9 +371,9 @@ def verify(args, runner):
             'sha256': sha(library), 'byteCount': library.stat().st_size}, 'CLI artifact or input binding differs')
         if expected_exit == 0:
             require(report['succeeded'] is True, 'CLI success report failed')
-            for field in ('f', 'q', 'g', 'c', 'nextState'):
+            for field in ('f', 'q', 'conductances', 'capacitances', 'nextState'):
                 require(same_bits(report['evaluation'][field], api[field]), f'API/CLI {field} differs')
-            require(report['evaluation']['modelFlags'] == 0, 'Unexpected successful model flags')
+            require(report['evaluation']['outcomes'] == [], 'Unexpected outcomes')
         else:
             require(report['succeeded'] is False and report.get('evaluation') is None and
                     report['failure']['reason'] == 'native_evaluation' and report['failure']['modelFlags'] == 2,

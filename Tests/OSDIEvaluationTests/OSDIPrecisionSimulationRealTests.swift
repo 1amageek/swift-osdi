@@ -259,7 +259,7 @@ struct OSDIPrecisionSimulationRealTests {
             let preparation = try OSDIPreparationOptions(parameters: [], simulationParameters: facts, temperatureKelvin: 300.15,
                 connectedTerminalCount: 1, limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576,
                     maximumDiagnosticCount: 16, maximumDiagnosticBytes: 1024, maximumStringBytes: 65_536))
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: preparation)
+            var model = try library.makeModel(descriptorIndex: 0, options: preparation)
             let snapshot = try OSDINativePrecisionSessionPreparer().snapshot(library: library, descriptorIndex: 0, model: model,
                 preparation: preparation, semanticProfile: semantic, options: policy())
             let repeated = try OSDINativePrecisionSessionPreparer().snapshot(library: library, descriptorIndex: 0, model: model,
@@ -313,7 +313,7 @@ struct OSDIPrecisionSimulationRealTests {
             let preparation = try OSDIPreparationOptions(parameters: assignments, simulationParameters: [], temperatureKelvin: 300.15,
                 connectedTerminalCount: 2, limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576,
                     maximumDiagnosticCount: 16, maximumDiagnosticBytes: 1024, maximumStringBytes: 65_536))
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: preparation)
+            var model = try library.makeModel(descriptorIndex: 0, options: preparation)
             let snapshot = try OSDINativePrecisionSessionPreparer().snapshot(library: library, descriptorIndex: 0, model: model,
                 preparation: preparation, semanticProfile: semantic, options: policy())
             let entry = try #require(description.fixtures.first { $0.id == id })
@@ -326,8 +326,7 @@ struct OSDIPrecisionSimulationRealTests {
             #expect(u32(snapshot.setupBytes, factOffset + 4) == (index < 3 ? 1 : 0))
             #expect(u32(snapshot.setupBytes, factOffset + 20) == (index == 1 || index == 2 ? 1 : 0))
             let high = [1.0, 2.0], previous: [Double] = []
-            let ordinary = try OSDINativeModelEvaluator().evaluate(model: &model,
-                unknowns: high.span, previousState: previous.span) { $0.f[0] }
+            let ordinary = try model.evaluate(.dc, unknowns: high.span, previousState: previous.span) { $0.f[0] }
             #expect(ordinary == expected)
             snapshots.append((snapshot, expected)); model.close()
         }

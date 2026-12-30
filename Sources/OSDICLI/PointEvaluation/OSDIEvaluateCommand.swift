@@ -17,14 +17,15 @@ enum OSDIEvaluateCommand {
             output = URL(fileURLWithPath: args[3])
             let bytes = try Data(contentsOf: URL(fileURLWithPath: args[1]))
             binding = try requestBinding(bytes)
-            let decoded = try JSONDecoder().decode(OSDIEvaluateRequest.self, from: bytes)
+            let decoded = try OSDIRequestFormat.decode(OSDIEvaluateRequest.self, from: bytes,
+                                                       supporting: OSDIEvaluateRequest.supportedSchemaVersion)
             request = decoded
             let report = try await execute(decoded, binding: binding!)
             try save(report, to: output!)
             if decoded.operation == "prepare" {
-                print("OSDI preparation passed; topology and parameter facts only")
+                print("OSDI preparation passed; topology and parameter facts only" + summary(report.prepared?.setupOutcomes))
             } else {
-                print("OSDI point evaluation passed; raw F/Q/G/C only, no circuit solution")
+                print("OSDI point evaluation passed; raw F/Q/G/C only, no circuit solution" + summary(report.evaluation?.outcomes))
             }
         } catch {
             let report = OSDIEvaluateReport(succeeded: false, requestBinding: binding,
@@ -38,6 +39,12 @@ enum OSDIEvaluateCommand {
             return false
         }
         return true
+    }
+
+    /// States the outcomes of a model, because the caller decides whether the analysis goes on.
+    private static func summary(_ outcomes: [String]?) -> String {
+        guard let outcomes, !outcomes.isEmpty else { return "" }
+        return "; outcomes: " + outcomes.joined(separator: ", ")
     }
 
     private static func requestBinding(_ data: Data) throws -> OSDIEvaluateReport.Binding {
@@ -100,23 +107,18 @@ enum OSDIEvaluateCommand {
         guard library.descriptors.indices.contains(request.descriptorIndex) else {
             throw OSDIEvaluateFailure.invalidRequest("Descriptor index is out of range")
         }
-        var model = try OSDINativeModelPreparer().prepare(library: library,
-            descriptorIndex: request.descriptorIndex, options: options)
+        var model = try library.makeModel(descriptorIndex: request.descriptorIndex, options: options)
         defer { model.close() }
-        let prepared = OSDIEvaluateReport.Prepared(noiseSources: request.schemaVersion >= 2 ? model.noiseSources.map(OSDIEvaluateReport.NoiseSource.init) : nil, topology: .init(model.topology),
-            parameterMetadata: model.parameterMetadata.map(OSDIEvaluateReport.ParameterInfo.init),
-            resolvedParameters: model.resolvedParameters.map(OSDIEvaluateReport.ResolvedParameter.init),
-            diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init),
-            library: request.schemaVersion == 3 ? .init(library) : nil,
-            complete: request.schemaVersion == 3 ? .init(model) : nil)
+        let prepared = OSDIEvaluateReport.Prepared(model, library: library)
         let descriptor = OSDIEvaluateReport.Descriptor(library.descriptors[request.descriptorIndex],
             stride: library.descriptorStride)
         if request.operation == "prepare" {
             return OSDIEvaluateReport(succeeded: true, requestBinding: binding, input: request,
                 descriptor: descriptor, prepared: prepared)
         }
-        guard let localUnknowns = request.localUnknowns, let previousState = request.previousState else {
-            throw OSDIEvaluateFailure.invalidUnknowns("Evaluate requires explicit localUnknowns and previousState arrays")
+        guard let localUnknowns = request.localUnknowns, let previousState = request.previousState,
+              let context = try request.context?.checked() else {
+            throw OSDIEvaluateFailure.invalidUnknowns("Evaluate requires an explicit context and explicit localUnknowns and previousState arrays")
         }
         guard localUnknowns.count == model.topology.activeUnknownCount,
               localUnknowns.allSatisfy({ $0.isFinite }),
@@ -124,53 +126,41 @@ enum OSDIEvaluateCommand {
               previousState.allSatisfy({ $0.isFinite }) else {
             throw OSDIEvaluateFailure.invalidUnknowns("Expected \(model.topology.activeUnknownCount) active unknowns and \(model.topology.stateCount) previous-state values; received \(localUnknowns.count) and \(previousState.count). Every value must be finite and follow prepared order.")
         }
-        let context = try request.evaluationContext()
         let operatingPointNames = model.operatingPointMetadata.map { $0.names[0] }
         let delayCount = model.topology.delays.count, noiseCount = context.mode == .noise ? model.noiseSources.count : 0
-        let evaluated: Result<OSDIEvaluateReport.Evaluation, OSDIError> = try OSDINativeModelEvaluator().evaluate(
-            model: &model, context: context, unknowns: localUnknowns.span,
-            previousState: previousState.span) { view in
-                do throws(OSDIError) {
-                    var diagnostics: [OSDIEvaluateReport.Diagnostic] = []
-                    diagnostics.reserveCapacity(view.diagnosticCount)
-                    for index in 0..<view.diagnosticCount {
-                        diagnostics.append(.init(try view.diagnostic(at: index)))
-                    }
-                    var complete: OSDICompleteReport.Evaluation?
-                    if request.schemaVersion == 3 {
-                        var values: [OSDICompleteReport.NamedValue]?
-                        if context.includesOperatingPoint {
-                            var read: [OSDICompleteReport.NamedValue] = []
-                            for (index, name) in operatingPointNames.enumerated() {
-                                read.append(.init(name: name, value: .init(try view.operatingPointValue(at: index))))
-                            }
-                            values = read
-                        }
-                        var delays: [OSDICompleteReport.DelayValue] = []
-                        for index in 0..<delayCount {
-                            let delay = try view.delay(at: index)
-                            delays.append(.init(delaySeconds: delay.delaySeconds, maximumDelaySeconds: delay.maximumDelaySeconds))
-                        }
-                        var noise: [OSDICompleteReport.NoiseParameters] = []
-                        for index in 0..<noiseCount {
-                            guard let law = try view.noiseParameters(at: index) else { continue }
-                            noise.append(.init(index: index, power: law.power, exponent: law.exponent))
-                        }
-                        complete = .init(outcomes: OSDICompleteReport.names(view.outcomes), operatingPoint: values,
-                            resistiveLimitingCorrections: materialize(view.resistiveLimitingCorrections),
-                            reactiveLimitingCorrections: materialize(view.reactiveLimitingCorrections),
-                            delays: delays, noiseParameters: noise)
-                    }
-                    return .success(.init(f: materialize(view.f), q: materialize(view.q), g: materialize(view.g),
-                        c: materialize(view.c), nextState: materialize(view.nextState),
-                        noiseDensities: request.schemaVersion >= 2 ? materialize(view.noiseDensities) : nil,
-                        maximumTimestep: request.schemaVersion >= 2 ? view.maximumTimestep : nil,
-                        modelFlags: view.outcomes.rawValue, diagnostics: diagnostics, complete: complete))
-                } catch { return .failure(error) }
+        let evaluation = try model.evaluate(context, unknowns: localUnknowns.span,
+                                            previousState: previousState.span) { view throws(OSDIError) in
+            var diagnostics: [OSDIEvaluateReport.Diagnostic] = []
+            for index in 0..<view.diagnosticCount { diagnostics.append(.init(try view.diagnostic(at: index))) }
+            var operatingPoint: [OSDIEvaluateReport.NamedValue]?
+            if context.includesOperatingPoint {
+                var values: [OSDIEvaluateReport.NamedValue] = []
+                for (index, name) in operatingPointNames.enumerated() {
+                    values.append(.init(name: name, value: .init(try view.operatingPointValue(at: index))))
+                }
+                operatingPoint = values
             }
+            var delays: [OSDIEvaluateReport.DelayValue] = []
+            for index in 0..<delayCount {
+                let delay = try view.delay(at: index)
+                delays.append(.init(delaySeconds: delay.delaySeconds, maximumDelaySeconds: delay.maximumDelaySeconds))
+            }
+            var noiseParameters: [OSDIEvaluateReport.NoiseParameters] = []
+            for index in 0..<noiseCount {
+                guard let law = try view.noiseParameters(at: index) else { continue }
+                noiseParameters.append(.init(index: index, power: law.power, exponent: law.exponent))
+            }
+            return OSDIEvaluateReport.Evaluation(outcomes: OSDIEvaluateReport.names(view.outcomes),
+                f: materialize(view.f), q: materialize(view.q),
+                conductances: materialize(view.conductances), capacitances: materialize(view.capacitances),
+                nextState: materialize(view.nextState), noiseDensities: materialize(view.noiseDensities),
+                noiseParameters: noiseParameters, maximumTimestep: view.maximumTimestep, operatingPoint: operatingPoint,
+                resistiveLimitingCorrections: materialize(view.resistiveLimitingCorrections),
+                reactiveLimitingCorrections: materialize(view.reactiveLimitingCorrections),
+                delays: delays, diagnostics: diagnostics)
+        }
         return OSDIEvaluateReport(succeeded: true, requestBinding: binding, input: request,
-            descriptor: descriptor,
-            prepared: prepared, evaluation: try evaluated.get())
+            descriptor: descriptor, prepared: prepared, evaluation: evaluation)
     }
 
     private static func materialize(_ span: borrowing Span<Double>) -> [Double] {
@@ -235,6 +225,7 @@ enum OSDIEvaluateCommand {
             case .cleanup, .pendingCleanup, .cleanupRequired: reason = "cleanup_failure"
             default: break
             }
+        } else if error is OSDIRequestFormat.Unsupported { reason = "unsupported_schema"
         } else if error is DecodingError { reason = "invalid_request" }
         return .init(reason: reason, detail: String(describing: error), nativeStatus: native?.code,
             descriptorIndex: native?.descriptorIndex, field: native?.field,

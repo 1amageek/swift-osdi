@@ -2,7 +2,10 @@ import Foundation
 import OSDIContracts
 import OSDIRuntime
 
+/// A preparation or one evaluation of a compiled model.
 struct OSDIEvaluateRequest: Codable {
+    static let supportedSchemaVersion = 3
+
     struct Limits: Codable {
         let maximumDescriptors: UInt32
         let maximumMetadataBytes: UInt64
@@ -113,6 +116,28 @@ struct OSDIEvaluateRequest: Codable {
         let limiting: String?
         let operatingPoint: Bool?
         let nodeset: Bool?
+
+        func checked() throws -> OSDIEvaluationContext {
+            let selectedMode: OSDIEvaluationMode
+            switch mode {
+            case "dc": selectedMode = .dc
+            case "ac": selectedMode = .ac
+            case "transient": selectedMode = .transient
+            case "transientInitialization": selectedMode = .transientInitialization
+            case "noise": selectedMode = .noise
+            default: throw OSDIEvaluateFailure.unsupportedCapability("Unknown evaluation mode")
+            }
+            let selectedLimiting: OSDILimitingRequest
+            switch limiting ?? "disabled" {
+            case "disabled": selectedLimiting = .disabled
+            case "initializing": selectedLimiting = .initializing
+            case "enabled": selectedLimiting = .enabled
+            default: throw OSDIEvaluateFailure.unsupportedCapability("Unknown limiting request")
+            }
+            return try OSDIEvaluationContext(mode: selectedMode, timeSeconds: timeSeconds,
+                noiseFrequencyHz: noiseFrequencyHz, limiting: selectedLimiting,
+                includesOperatingPoint: operatingPoint ?? false, isNodeset: nodeset ?? false)
+        }
     }
     /// The limit functions to use: `spice3` or nothing.
     let limitFunctions: String?
@@ -127,7 +152,6 @@ struct OSDIEvaluateRequest: Codable {
     let limits: Limits
     let readBudget: ReadBudget
     let descriptorIndex: Int
-    let profile: String
     let parameters: [Parameter]
     let simulationParameters: [SimulationParameter]
     let temperatureKelvin: Double
@@ -135,30 +159,6 @@ struct OSDIEvaluateRequest: Codable {
     let evaluationLimits: EvaluationLimits
     let localUnknowns: [Double]?
     let previousState: [Double]?
-
-    func evaluationContext() throws -> OSDIEvaluationContext {
-        guard schemaVersion >= 2 else { return .dc }
-        guard let context else { throw OSDIEvaluateFailure.invalidRequest("Explicit dynamic context is required") }
-        let mode: OSDIEvaluationMode
-        switch context.mode {
-        case "dc": mode = .dc
-        case "ac": mode = .ac
-        case "transient": mode = .transient
-        case "transientInitialization": mode = .transientInitialization
-        case "noise": mode = .noise
-        default: throw OSDIEvaluateFailure.unsupportedCapability("Unknown evaluation mode")
-        }
-        let limiting: OSDILimitingRequest
-        switch context.limiting ?? "disabled" {
-        case "disabled": limiting = .disabled
-        case "initializing": limiting = .initializing
-        case "enabled": limiting = .enabled
-        default: throw OSDIEvaluateFailure.unsupportedCapability("Unknown limiting request")
-        }
-        return try OSDIEvaluationContext(mode: mode, timeSeconds: context.timeSeconds,
-            noiseFrequencyHz: context.noiseFrequencyHz, limiting: limiting,
-            includesOperatingPoint: context.operatingPoint ?? false, isNodeset: context.nodeset ?? false)
-    }
 
     func selectedLimitFunctions() throws -> [OSDILimitFunction] {
         switch limitFunctions {
@@ -169,26 +169,13 @@ struct OSDIEvaluateRequest: Codable {
     }
 
     func preparationOptions() throws -> OSDIPreparationOptions {
-        guard (1...3).contains(schemaVersion) else { throw OSDIEvaluateFailure.invalidRequest("Unsupported schema version") }
         guard operation == "prepare" || operation == "evaluate" else {
             throw OSDIEvaluateFailure.invalidRequest("Expected prepare or evaluate operation")
         }
-        if schemaVersion < 3 {
-            guard limitFunctions == nil, suppliesDelayHistory == nil, context?.limiting == nil,
-                  context?.operatingPoint == nil, context?.nodeset == nil else {
-                throw OSDIEvaluateFailure.unsupportedCapability("Limiting, operating point, nodeset and delays require schema 3")
-            }
+        guard operation == "prepare" || context != nil else {
+            throw OSDIEvaluateFailure.invalidRequest("Evaluate requires an explicit context")
         }
-        if schemaVersion == 1 {
-            guard profile == "dc-static-point", context == nil else {
-                throw OSDIEvaluateFailure.unsupportedCapability("Schema 1 requires the unchanged dc-static-point profile")
-            }
-        } else {
-            guard profile == (schemaVersion == 2 ? "dynamic-point" : "complete-point"), context != nil else {
-                throw OSDIEvaluateFailure.unsupportedCapability("Schema 2 requires dynamic-point, schema 3 requires complete-point, and both require an explicit context")
-            }
-            _ = try evaluationContext()
-        }
+        _ = try context?.checked()
         guard temperatureKelvin.isFinite, temperatureKelvin > 0 else { throw OSDIEvaluateFailure.invalidTemperature }
         guard descriptorIndex >= 0, connectedTerminalCount >= 0 else {
             throw OSDIEvaluateFailure.invalidRequest("Negative descriptor index or terminal count")

@@ -117,7 +117,7 @@ enum PrecisionConsumerProbe {
         let preparation = try OSDIPreparationOptions(parameters: [], simulationParameters: [], temperatureKelvin: 300.15,
             connectedTerminalCount: 1, limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 8_388_608,
                 maximumDiagnosticCount: 256, maximumDiagnosticBytes: 65_536, maximumStringBytes: 65_536))
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: preparation)
+        var model = try library.makeModel(descriptorIndex: 0, options: preparation)
         defer { model.close() }
         let factory: any OSDIPrecisionConstitutiveSessionPreparing = OSDINativePrecisionSessionPreparer(stagingParentDirectory: staging)
         let snapshotFactory: any OSDIPrecisionSessionPreparing = OSDINativePrecisionSessionPreparer()

@@ -32,8 +32,6 @@ struct cs_osdi_evaluator {
     int operating_point_ready;
     int noise_ready;
     int noise_parameters_ready;
-    double *g;
-    double *c;
     uint32_t jacobian_count;
     cs_osdi_jacobian_position *jacobian;
     double *jacobian_g;
@@ -164,6 +162,11 @@ static uint32_t representative(cs_osdi_evaluator *e, uint32_t node) {
     while (e->parent[node] != node) node = e->parent[node];
     return node;
 }
+static int compare_positions(const void *left, const void *right) {
+    const cs_osdi_jacobian_position *a = left, *b = right;
+    if (a->equation_node != b->equation_node) return a->equation_node < b->equation_node ? -1 : 1;
+    return (a->unknown_node > b->unknown_node) - (a->unknown_node < b->unknown_node);
+}
 static int32_t bind_topology(cs_osdi_evaluator *e, cs_osdi_error *error) {
     const OsdiDescriptor *d = e->descriptor;
     uint32_t n = d->num_nodes;
@@ -186,35 +189,30 @@ static int32_t bind_topology(cs_osdi_evaluator *e, cs_osdi_error *error) {
         e->map[i] = root == n ? UINT32_MAX : e->map[root];
         mapping[i] = e->map[i] == UINT32_MAX ? 0 : e->map[i] + 1;
     }
-    /* Entries can repeat a position. Number each used position once in row-major order;
-     * the still unused matrix buffers hold the marks and the numbers. */
-    for (uint32_t i = 0; i < d->num_jacobian_entries; ++i)
-        e->c[(uint64_t)d->jacobian_entries[i].nodes.node_1 * n + d->jacobian_entries[i].nodes.node_2] = 1;
-    for (uint32_t row = 0; row < n; ++row) for (uint32_t column = 0; column < n; ++column) {
-        uint64_t position = (uint64_t)row * n + column;
-        if (e->c[position] == 0) continue;
-        e->g[position] = e->jacobian_count;
-        e->jacobian[e->jacobian_count++] = (cs_osdi_jacobian_position){row, column, 0};
-    }
+    /* Entries can repeat a position. Sorting gives each used position once, in row-major order. */
+    const uint32_t constant = JACOBIAN_ENTRY_RESIST_CONST | JACOBIAN_ENTRY_REACT_CONST;
+    uint32_t entry_count = d->num_jacobian_entries;
+    for (uint32_t i = 0; i < entry_count; ++i)
+        e->jacobian[i] = (cs_osdi_jacobian_position){d->jacobian_entries[i].nodes.node_1, d->jacobian_entries[i].nodes.node_2, constant};
+    if (entry_count) qsort(e->jacobian, entry_count, sizeof(*e->jacobian), compare_positions);
+    for (uint32_t i = 0; i < entry_count; ++i)
+        if (!i || compare_positions(e->jacobian + e->jacobian_count - 1, e->jacobian + i))
+            e->jacobian[e->jacobian_count++] = e->jacobian[i];
     double **resistive = (double **)((unsigned char *)e->instance + d->jacobian_ptr_resist_offset);
-    for (uint32_t i = 0; i < d->num_jacobian_entries; ++i) {
+    for (uint32_t i = 0; i < entry_count; ++i) {
         const OsdiJacobianEntry *entry = d->jacobian_entries + i;
-        uint32_t slot = (uint32_t)e->g[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2];
+        cs_osdi_jacobian_position key = {entry->nodes.node_1, entry->nodes.node_2, 0};
+        cs_osdi_jacobian_position *position = bsearch(&key, e->jacobian, e->jacobian_count, sizeof(key), compare_positions);
+        if (!position) return issue(e, error, CS_OSDI_MALFORMED_DESCRIPTOR, "jacobian_entries", "A Jacobian entry has no position");
+        ptrdiff_t slot = position - e->jacobian;
         resistive[i] = e->jacobian_g + slot;
         /* A repeated position is constant only if every contribution is constant. */
-        cs_osdi_jacobian_position *position = e->jacobian + slot;
-        uint32_t constant = JACOBIAN_ENTRY_RESIST_CONST | JACOBIAN_ENTRY_REACT_CONST, seen = e->c[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2] == 2;
-        position->structure = ((position->structure | entry->flags) & ~constant)
-            | (entry->flags & constant & (seen ? position->structure : constant));
-        e->c[(uint64_t)entry->nodes.node_1 * n + entry->nodes.node_2] = 2;
+        position->structure = ((position->structure | entry->flags) & ~constant) | (position->structure & entry->flags & constant);
         if (entry->react_ptr_off != UINT32_MAX)
             *(double **)((unsigned char *)e->instance + entry->react_ptr_off) = e->jacobian_c + slot;
     }
-    uint64_t matrix_count = (uint64_t)n * n;
-    if (matrix_count) { memset(e->g, 0, (size_t)matrix_count * sizeof(double)); memset(e->c, 0, (size_t)matrix_count * sizeof(double)); }
     uint32_t *indices = (uint32_t *)((unsigned char *)e->instance + d->state_idx_off);
     for (uint32_t i = 0; i < d->num_states; ++i) indices[i] = i;
-    (void)error;
     return 0;
 }
 static int32_t find_parameter(cs_osdi_evaluator *e, cs_osdi_string_view name, uint32_t *out,
@@ -370,8 +368,6 @@ int32_t cs_osdi_prepare(cs_osdi_library *library, uint32_t descriptor,
     ALLOC(f, d->num_nodes, double); ALLOC(q, d->num_nodes, double);
     ALLOC(limit_f, d->num_nodes, double); ALLOC(limit_q, d->num_nodes, double);
     ALLOC(delays, d->absdelay_count, cs_osdi_delay_value);
-    uint64_t matrix_count = (uint64_t)d->num_nodes * d->num_nodes;
-    ALLOC(g, matrix_count, double); ALLOC(c, matrix_count, double);
     ALLOC(jacobian, d->num_jacobian_entries, cs_osdi_jacobian_position);
     ALLOC(jacobian_g, d->num_jacobian_entries, double); ALLOC(jacobian_c, d->num_jacobian_entries, double);
     ALLOC(diagnostics, e->limits.maximum_diagnostic_count, cs_osdi_diagnostic);
@@ -475,11 +471,11 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     if (!e || !out || active_count != e->active_count || state_count != e->descriptor->num_states
         || (active_count && !active) || (state_count && !previous))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "inputs", "Active unknown and previous-state counts must match the prepared layout");
-    if (!context || context->mode > 4 || context->jacobian_layout > 1 || !isfinite(context->time_seconds) || context->time_seconds < 0
+    if (!context || context->mode > 4 || !isfinite(context->time_seconds) || context->time_seconds < 0
         || (context->mode != 2 && context->time_seconds != 0)
         || (context->mode == 4 ? (!isfinite(context->noise_frequency_hz) || context->noise_frequency_hz <= 0)
                                : context->noise_frequency_hz != 0))
-        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid analysis mode, absolute time, noise frequency or Jacobian layout");
+        return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid analysis mode, absolute time or noise frequency");
     if (context->limiting > 2 || context->operating_point > 1 || context->nodeset > 1
         || (context->nodeset && context->mode != 0 && context->mode != 3))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "context", "Invalid limiting, operating-point or nodeset request");
@@ -543,12 +539,6 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
             return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "delay", "Native delay must be finite and not negative");
         e->delays[i] = value;
     }
-    int matrices = context->jacobian_layout == 0;
-    /* Positions outside the prepared entries stay zero from preparation. */
-    if (matrices) for (uint32_t i = 0; i < jacobian_count; ++i) {
-        uint64_t position = (uint64_t)e->jacobian[i].equation_node * d->num_nodes + e->jacobian[i].unknown_node;
-        e->g[position] = e->jacobian_g[i]; e->c[position] = e->jacobian_c[i];
-    }
     for (uint64_t i = 0; i < state_count; ++i) if (!isfinite(e->next_state[i]))
         return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "next_state", "Native next state is nonfinite");
     if (bound && (isnan(*bound) || *bound <= 0))
@@ -568,7 +558,7 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
     e->operating_point_ready = context->operating_point != 0;
     e->noise_ready = context->mode == 4;
     *out = (cs_osdi_result_view){.node_count=d->num_nodes, .active_unknown_count=e->active_count,
-        .state_count=d->num_states, .f=e->f, .q=e->q, .g=matrices ? e->g : NULL, .c=matrices ? e->c : NULL, .next_state=e->next_state,
+        .state_count=d->num_states, .f=e->f, .q=e->q, .next_state=e->next_state,
         .noise_count=noise_count, .noise_densities=noise_count ? e->noise_densities : NULL,
         .has_maximum_timestep=bound && isfinite(*bound), .maximum_timestep=bound && isfinite(*bound) ? *bound : 0,
         .model_flags=e->model_flags, .diagnostic_count=e->diagnostic_count, .diagnostics=e->diagnostics,

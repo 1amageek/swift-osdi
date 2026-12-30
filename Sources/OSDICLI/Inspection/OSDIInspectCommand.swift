@@ -6,7 +6,7 @@ import OSDIContracts
 import OSDIRuntime
 
 enum OSDIInspectCommand {
-    private enum Failure: Error { case arguments, schema, storage }
+    private enum Failure: Error { case arguments, report }
 
     static func run(arguments args: [String]) async -> Bool {
         var output: URL?
@@ -14,10 +14,9 @@ enum OSDIInspectCommand {
         do {
             guard args.count == 4, args[0] == "--request", args[2] == "--output" else { throw Failure.arguments }
             output = URL(fileURLWithPath: args[3])
-            let decoded = try JSONDecoder().decode(OSDIInspectRequest.self,
-                from: Data(contentsOf: URL(fileURLWithPath: args[1])))
+            let decoded = try OSDIRequestFormat.decode(OSDIInspectRequest.self,
+                from: Data(contentsOf: URL(fileURLWithPath: args[1])), supporting: OSDIInspectRequest.supportedSchemaVersion)
             request = decoded
-            guard decoded.schemaVersion == 1 else { throw Failure.schema }
             let report = try await execute(decoded)
             try save(report, to: output!)
             print("OSDI admission passed: \(report.descriptors?.count ?? 0) descriptors; no model evaluation")
@@ -25,7 +24,7 @@ enum OSDIInspectCommand {
             let classification = classify(error)
             let report = OSDIInspectReport(succeeded: false,
                 expectedSHA256: request?.expectedSHA256, expectedByteCount: request?.expectedByteCount,
-                descriptorStride: nil, descriptors: nil, storageVerified: nil,
+                descriptorStride: nil, descriptors: nil,
                 reason: classification.0, detail: String(describing: error), nativeStatus: classification.1)
             do {
                 if let output { try save(report, to: output) }
@@ -61,34 +60,11 @@ enum OSDIInspectCommand {
             let limits = try OSDILoadLimits(maximumDescriptors: l.maximumDescriptors,
                 maximumMetadataBytes: l.maximumMetadataBytes, maximumStorageBytes: l.maximumStorageBytes)
             let library = try await OSDINativeLibraryLoader().load(intent, source: source, limits: limits)
-            var libraryFailure: OSDIError?
-            do {
-                if request.verifyStorage {
-                    for descriptor in library.descriptors {
-                        var storage = try library.makeStorage(descriptorIndex: descriptor.index)
-                        let modelZero = storage.withModelBytes { bytes in
-                            for index in 0..<bytes.count { if bytes[index] != 0 { return false } }
-                            return true
-                        }
-                        let instanceZero = storage.withInstanceBytes { bytes in
-                            for index in 0..<bytes.count { if bytes[index] != 0 { return false } }
-                            return true
-                        }
-                        guard modelZero && instanceZero else { throw Failure.storage }
-                    }
-                }
-                report = OSDIInspectReport(succeeded: true, expectedSHA256: reference.digest.hexadecimalValue,
-                    expectedByteCount: reference.byteCount, descriptorStride: library.descriptorStride,
-                    descriptors: library.descriptors.map(OSDIInspectReport.Descriptor.init),
-                    storageVerified: request.verifyStorage, reason: nil, detail: nil, nativeStatus: nil)
-            } catch {
-                libraryFailure = (error as? OSDIError) ?? .host(operation: "inspectStorage", underlying: error)
-            }
-            do { try library.close() }
-            catch {
-                libraryFailure = libraryFailure.map { .cleanup(primary: $0, secondary: error) } ?? error
-            }
-            if let libraryFailure { throw libraryFailure }
+            report = OSDIInspectReport(succeeded: true, expectedSHA256: reference.digest.hexadecimalValue,
+                expectedByteCount: reference.byteCount, descriptorStride: library.descriptorStride,
+                descriptors: library.descriptors.map(OSDIInspectReport.Descriptor.init),
+                reason: nil, detail: nil, nativeStatus: nil)
+            try library.close()
         } catch {
             failure = (error as? OSDIError) ?? .host(operation: "inspect", underlying: error)
         }
@@ -99,7 +75,7 @@ enum OSDIInspectCommand {
             failure = failure.map { .cleanup(primary: $0, secondary: closeFailure) } ?? closeFailure
         }
         if let failure { throw failure }
-        guard let report else { throw Failure.storage }
+        guard let report else { throw Failure.report }
         return report
     }
 
@@ -109,6 +85,7 @@ enum OSDIInspectCommand {
     }
 
     private static func classify(_ error: any Error) -> (String, Int32?) {
+        if error is OSDIRequestFormat.Unsupported { return ("unsupported_schema", nil) }
         guard let error = error as? OSDIError else { return ("invalid_request", nil) }
         switch error {
         case .native(let issue): return ("native_admission", issue.code)

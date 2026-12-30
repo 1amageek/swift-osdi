@@ -47,9 +47,8 @@ indices cover the prepared dimension and state counts are nonnegative.
 The default context requests resistive/reactive residuals and Jacobians with DC/static
 analysis at time zero. Limiting, operating-point values and the nodeset condition are
 explicit options of the context.
-Raw F/Q have N entries and raw G/C are row-major N by N in descriptor order.
-`OSDIJacobianLayout.entries` replaces the matrices by one value for each
-`OSDIJacobianEntry`, for callers that assemble a sparse matrix.
+Raw F/Q have N entries in descriptor order. The Jacobian has one value for each
+`OSDIJacobianEntry`.
 They are not a reduced circuit equation. Previous state is an explicit input;
 next state is a candidate result with no automatic acceptance. The topology lists each
 delay; its waveform, its equation and circuit solving belong to the caller.

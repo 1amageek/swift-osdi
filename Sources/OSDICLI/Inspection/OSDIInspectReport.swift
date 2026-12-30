@@ -18,14 +18,13 @@ struct OSDIInspectReport: Encodable {
             modelByteCount = info.modelByteCount
         }
     }
-    let schemaVersion = 1
+    let schemaVersion = OSDIInspectRequest.supportedSchemaVersion
     let succeeded: Bool
     let stage = "osdi-admission"
     let expectedSHA256: String?
     let expectedByteCount: UInt64?
     let descriptorStride: UInt64?
     let descriptors: [Descriptor]?
-    let storageVerified: Bool?
     let reason: String?
     let detail: String?
     let nativeStatus: Int32?

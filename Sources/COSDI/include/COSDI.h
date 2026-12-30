@@ -239,7 +239,6 @@ typedef struct cs_osdi_evaluation_context {
     uint32_t mode;
     double time_seconds;
     double noise_frequency_hz; /* Required only for noise; zero otherwise. */
-    uint32_t jacobian_layout; /* 0 = matrices and entries, 1 = entries only. */
     uint32_t limiting; /* 0 disabled, 1 initializing, 2 enabled. */
     uint32_t operating_point; /* 1 calculates the operating-point values. */
     uint32_t nodeset; /* 1 adds the nodeset condition to mode 0 or 3. */
@@ -256,8 +255,6 @@ typedef struct cs_osdi_result_view {
     uint32_t state_count;
     const double *f;
     const double *q;
-    const double *g; /* Raw row-major node_count squared; NULL for entries only. */
-    const double *c; /* Raw row-major node_count squared; NULL for entries only. */
     const double *next_state;
     uint32_t noise_count;
     const double *noise_densities;

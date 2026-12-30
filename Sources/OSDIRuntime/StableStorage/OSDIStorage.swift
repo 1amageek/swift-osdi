@@ -2,12 +2,12 @@ import COSDI
 import OSDIContracts
 
 /// Exclusive, stable zeroed storage. Destroying this value frees its bytes before its library lease.
-public struct OSDIStorage: ~Copyable {
+package struct OSDIStorage: ~Copyable {
     private let lease: OSDIStorageLease
     private let modelMemory: UnsafeMutablePointer<UInt8>?
     private let instanceMemory: UnsafeMutablePointer<UInt8>?
 
-    public var descriptor: OSDIDescriptorInfo { lease.descriptor }
+    package var descriptor: OSDIDescriptorInfo { lease.descriptor }
 
     internal init(
         lease: consuming OSDIStorageLease,
@@ -55,7 +55,7 @@ public struct OSDIStorage: ~Copyable {
     }
 
     /// The byte span borrows this exclusive storage only for the synchronous callback.
-    public mutating func withModelBytes<Result, Failure: Error>(
+    package mutating func withModelBytes<Result, Failure: Error>(
         _ body: (inout MutableSpan<UInt8>) throws(Failure) -> Result
     ) throws(Failure) -> Result {
         if let modelMemory {
@@ -67,7 +67,7 @@ public struct OSDIStorage: ~Copyable {
     }
 
     /// The byte span borrows this exclusive storage only for the synchronous callback.
-    public mutating func withInstanceBytes<Result, Failure: Error>(
+    package mutating func withInstanceBytes<Result, Failure: Error>(
         _ body: (inout MutableSpan<UInt8>) throws(Failure) -> Result
     ) throws(Failure) -> Result {
         if let instanceMemory {

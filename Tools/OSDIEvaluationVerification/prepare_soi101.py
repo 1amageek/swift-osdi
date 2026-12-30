@@ -69,7 +69,7 @@ def prepare(args):
     for specification in specifications():
         identifier = specification['id']
         request = {
-            'schemaVersion': 2, 'operation': 'prepare', 'profile': 'dynamic-point',
+            'schemaVersion': 3, 'operation': 'prepare',
             'context': {'mode': 'dc', 'timeSeconds': 0.0},
             'libraryPath': str(library), 'expectedSHA256': image_sha, 'expectedByteCount': size,
             'limits': {'maximumDescriptors': 64, 'maximumMetadataBytes': 16_777_216,

@@ -4,14 +4,16 @@
 
 Own stable, zeroed model and instance byte storage for one validated OSDI descriptor.
 Parent: [OSDIRuntime](../DESIGN.md). No children. This component does not initialize,
-bind, evaluate, or interpret a model.
+bind, evaluate, or interpret a model. It has package access: a model owns its own native
+storage, so a client has no use for these bytes. The runtime tests use them to observe the
+library lease.
 
 ## Responsibilities and Boundaries
 
 `OSDIStorage` uniquely owns two allocations and one library storage lease. It admits
 their combined byte count before allocation and provides exclusive scoped mutable
 byte access. The library owner owns loading, descriptor admission and close policy.
-COSDI owns calloc/free. Neither public API nor stored descriptor information exposes
+COSDI owns calloc/free. Neither this API nor stored descriptor information exposes
 native model or allocation pointers.
 
 ## Related Designs
@@ -46,8 +48,8 @@ and invoke a synchronous nonescaping callback with `inout MutableSpan<UInt8>`.
 `Result` retains its implicit Escapable constraint, so a span cannot escape as the
 return value. The callback error type is generic and propagates unchanged. No
 post-initialization admission failure is introduced. Deliberate unsafe pointer
-extraction remains subject to the caller's scoped-pointer contract; no raw-pointer
-accessor is public. There is no Sendable conformance or shared mutable state.
+extraction remains subject to the caller's scoped-pointer contract; there is no raw-pointer
+accessor. There is no Sendable conformance or shared mutable state.
 
 ## Runtime Flows
 
@@ -97,6 +99,6 @@ positive allocation and cleanup of the provisional first block. A negative compi
 probe must reject returning a borrowed MutableSpan from the callback.
 
 Tests belong to the OSDIRuntime test target. Changes to descriptor counts, C allocation
-semantics, the lease owner or public lending signatures invalidate the corresponding
+semantics, the lease owner or lending signatures invalidate the corresponding
 admission, pointer/lifetime or callback evidence and require those owners to be
 rechecked together. No model-evaluation correctness is established by these tests.

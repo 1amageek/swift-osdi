@@ -92,7 +92,10 @@ direct-ABI executable. Both child paths have external timeouts. Completion of th
 matrix establishes the consumer of those exact artifacts, not latest-source or
 foundry physical qualification.
 
-Ordinary schema 2 persists JSON number arrays: the Swift encoder canonicalizes
+The tools expand `conductances` and `capacitances` to the matrices of the direct ABI before
+the comparison. An entry that the SDK omits then differs from the nonzero value of the oracle.
+
+Point reports persist JSON number arrays: the Swift encoder canonicalizes
 signed zero. CLI comparison requires exact binary64 bits for every finite nonzero
 value, numerical equality for zeros, and records every zero-sign canonicalization.
 This does not weaken the API bit comparison or precision reports, which carry
@@ -100,7 +103,7 @@ explicit bit patterns. The tool does not claim ordinary JSON preserves zero sign
 
 ## Complete Capability Matrix
 
-`verify_capabilities.py` compiles `capabilities.va` and compares schema 3 CLI reports with
+`verify_capabilities.py` compiles `capabilities.va` and compares point CLI reports with
 the direct ABI in `e:complete` form: values, limiting corrections, outcomes, operating-point
 values, delays, noise parameters, inputs, natures and disciplines. It adds DC, transient and
 noise points of the selected families. The oracle has its own `pnjlim`-compatible function

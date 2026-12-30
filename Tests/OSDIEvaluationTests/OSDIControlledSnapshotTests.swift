@@ -190,8 +190,7 @@ struct OSDIControlledSnapshotTests {
             #expect(library.reference.byteCount == request.model.expectedByteCount)
             let preparation = try request.model.preparation(), options = try request.options.policy()
             let profile = try ContentDigest(algorithm: .sha256, hexadecimalValue: request.semanticProfileSHA256)
-            var model = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: request.model.descriptorIndex, options: preparation)
+            var model = try library.makeModel(descriptorIndex: request.model.descriptorIndex, options: preparation)
             let factory: any OSDIPrecisionSessionPreparing = OSDINativePrecisionSessionPreparer(), control = Control()
             let legacy = try factory.snapshot(library: library, descriptorIndex: request.model.descriptorIndex,
                 model: model, preparation: preparation, semanticProfile: profile, options: options)
@@ -215,7 +214,7 @@ struct OSDIControlledSnapshotTests {
         let artifact = try EvaluationArtifact(environment("OSDI_PRECISION_MODEL")), library = try await artifact.load()
         let options = try preparation(), profile = try ContentDigest(algorithm: .sha256,
             hexadecimalValue: environment("OSDI_PRECISION_SEMANTIC_SHA256"))
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         let control = Control(), factory: any OSDIPrecisionSessionPreparing = OSDINativePrecisionSessionPreparer()
         let legacy = try factory.snapshot(library: library, descriptorIndex: 0, model: model,
             preparation: options, semanticProfile: profile, options: policy())

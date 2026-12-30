@@ -92,15 +92,12 @@ enum OSDIEvaluatePrecisionCommand {
     private static func evaluate(_ request: OSDIEvaluatePrecisionRequest, binding: OSDIEvaluateReport.Binding,
         library: borrowing OSDILibrary, worker: ArtifactAccessIntent, source: any ArtifactAccessing) async throws -> OSDIEvaluatePrecisionReport {
         let preparation = try request.model.preparationOptions(), options = try request.options.checked()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: request.model.descriptorIndex, options: preparation)
+        var model = try library.makeModel(descriptorIndex: request.model.descriptorIndex, options: preparation)
         defer { model.close() }
         let factory = OSDINativePrecisionSessionPreparer(stagingParentDirectory: URL(fileURLWithPath: request.stagingParentDirectory, isDirectory: true))
         let program = try factory.snapshot(library: library, descriptorIndex: request.model.descriptorIndex, model: model,
             preparation: preparation, semanticProfile: ContentDigest(algorithm: .sha256, hexadecimalValue: request.semanticProfileSHA256), options: options)
-        let prepared = OSDIEvaluateReport.Prepared(noiseSources: model.noiseSources.map(OSDIEvaluateReport.NoiseSource.init),
-            topology: .init(model.topology), parameterMetadata: model.parameterMetadata.map(OSDIEvaluateReport.ParameterInfo.init),
-            resolvedParameters: model.resolvedParameters.map(OSDIEvaluateReport.ResolvedParameter.init), diagnostics: model.diagnostics.map(OSDIEvaluateReport.Diagnostic.init),
-            library: nil, complete: nil)
+        let prepared = OSDIPrecisionPreparedReport(model)
         if request.operation == "evaluate", request.candidateHigh?.values.count != program.topology.activeUnknownCount {
             throw OSDIEvaluateFailure.invalidUnknowns("Precision coordinates must follow the complete prepared active map")
         }

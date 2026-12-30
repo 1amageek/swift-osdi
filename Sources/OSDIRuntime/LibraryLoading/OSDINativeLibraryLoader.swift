@@ -4,7 +4,7 @@ import Foundation
 import OSDIContracts
 
 /// Loads an existing native OSDI image. This does not invoke a compiler or model evaluator.
-public struct OSDINativeLibraryLoader: OSDILibraryLoading {
+public struct OSDINativeLibraryLoader: Sendable {
     public let stagingParentDirectory: URL
     public let stagedCopyRetention: OSDIStagedCopyRetention
     /// The functions for the limit table of each loaded library.

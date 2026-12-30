@@ -69,7 +69,7 @@ struct OSDIEvaluatePrecisionRequest: Codable {
     let schemaVersion: Int
     let profile: String
     let operation: String
-    let model: OSDIEvaluateRequest
+    let model: OSDIPrecisionModelRequest
     let worker: Worker
     let stagingParentDirectory: String
     let semanticProfileSHA256: String

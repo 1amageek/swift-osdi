@@ -99,7 +99,7 @@ metadata contains only copied values. Storage and prepared models hold the same 
 of counted lease, and any number can coexist. The image closes only without leases. Internal synchronous handle borrowing
 requires a live lease and runs its foreign-operation body after releasing Mutex.
 `OSDIStorageLease` remains internal and noncopyable; `@usableFromInline` exports
-its nominal type metadata because public noncopyable storage contains the lease in
+its nominal type metadata because the public noncopyable model contains the lease in
 its private layout. Optimized importing consumers may emit a symbolic reference
 to that nominal descriptor. Metadata availability is an ABI obligation, not public
 lease construction, state access or a second image authority. Stored ownership,

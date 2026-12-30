@@ -115,7 +115,7 @@ struct OSDIPrecisionTests {
         let preparation = try OSDIPreparationOptions(parameters: [], simulationParameters: [], temperatureKelvin: 300.15,
             connectedTerminalCount: 1, limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576,
                 maximumDiagnosticCount: 16, maximumDiagnosticBytes: 1024, maximumStringBytes: 65_536))
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: preparation)
+        var model = try library.makeModel(descriptorIndex: 0, options: preparation)
         let factory = OSDINativePrecisionSessionPreparer()
         let program = try factory.snapshot(library: library, descriptorIndex: 0, model: model,
             preparation: preparation, semanticProfile: profile, options: policy())
@@ -139,8 +139,7 @@ struct OSDIPrecisionTests {
         try session.close()
         // Precision cleanup cannot consume or poison the independent ordinary owner.
         let previous: [Double] = []
-        let ordinary = try OSDINativeModelEvaluator().evaluate(model: &model,
-            unknowns: high.span, previousState: previous.span) { $0.f[0] }
+        let ordinary = try model.evaluate(.dc, unknowns: high.span, previousState: previous.span) { $0.f[0] }
         #expect(ordinary == 1)
         model.close(); try library.close()
     }
@@ -155,7 +154,7 @@ struct OSDIPrecisionTests {
                 simulationParameters: [], temperatureKelvin: 300.15, connectedTerminalCount: 1,
                 limits: OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576, maximumDiagnosticCount: 16,
                     maximumDiagnosticBytes: 1024, maximumStringBytes: 65_536))
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: preparation)
+            var model = try library.makeModel(descriptorIndex: 0, options: preparation)
             let factory = OSDINativePrecisionSessionPreparer()
             let program = try factory.snapshot(library: library, descriptorIndex: 0, model: model,
                 preparation: preparation, semanticProfile: profile, options: policy())
@@ -182,8 +181,7 @@ struct OSDIPrecisionTests {
                 #expect(issue.code == .numericFailure && issue.workerStatus == 7)
             }
             try failing.close()
-            let ordinary = try OSDINativeModelEvaluator().evaluate(model: &model,
-                unknowns: high.span, previousState: previous.span) { $0.f[0] }
+            let ordinary = try model.evaluate(.dc, unknowns: high.span, previousState: previous.span) { $0.f[0] }
             #expect(ordinary == factor)
             model.close(); try await worker.source.close().wait()
         }

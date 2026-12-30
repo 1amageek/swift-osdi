@@ -23,6 +23,17 @@ serve blocks the release.
 
 ## Requirements
 
+### Interface
+
+- **IFC-1** A loaded library makes a model, and the model evaluates itself. There is one
+  evaluation function, and the caller always gives the analysis context. An error of the
+  function that reads the result reaches the caller unchanged.
+- **IFC-2** The Jacobian has one form: a conductance and a capacitance for each prepared
+  entry. Every position without an entry is zero.
+- **IFC-3** The `osdi evaluate` command has one request format, schema 3. Another version
+  fails with a typed reason before the library is opened. Each fact of a report has one
+  place and one name.
+
 ### Coverage
 
 - **COV-1** Every macro, structure field and exported symbol of the pinned `osdi_0_4.h`
@@ -112,15 +123,15 @@ serve blocks the release.
 - **ACC-1** For BSIM-BULK, BSIM-CMG, BSIM-IMG and BSIM-SOI, F, Q, G, C, next state, noise
   and operating-point values equal an independent direct call of the ABI bit for bit.
   Signed zeros count as equal. Noise densities compare as magnitudes.
-- **ACC-2** Every request option (limiting, operating point, matrix layout) leaves the
+- **ACC-2** Every request option (limiting, operating point) leaves the
   values that it does not concern bit-identical.
 
 ### Performance
 
 The model owns the time of its callbacks. The SDK owns the time that it adds to them.
 
-- **PRF-1** For each of the four families, the SDK adds at most 100 ns to one evaluation
-  with the entries layout: the median SDK time minus the median time of the same direct ABI
+- **PRF-1** For each of the four families, the SDK adds at most 100 ns to one evaluation:
+  the median SDK time minus the median time of the same direct ABI
   callbacks, measured alternately in one process. The direct side also copies the unknowns
   and clears the Jacobian buffers, because every caller of the ABI must do this.
 - **PRF-2** Repeated evaluation allocates no heap memory.
@@ -146,6 +157,9 @@ row, or if a named test or tool does not exist.
 
 | Requirement | Evidence |
 |---|---|
+| IFC-1 | `anErrorOfTheReaderReachesTheCaller`, `verify_consumer.py` |
+| IFC-2 | `jacobianEntriesHoldEveryNonzeroPosition`, `verify_families.py` |
+| IFC-3 | `verify_consumer.py`, `verify_capabilities.py` |
 | COV-1 | `everyABIItemHasExactlyOneClass`, `release_gate.py` |
 | COV-2 | `everyClassHasARequirementOrAReason` |
 | OPV-1 | `operatingPointValuesMatchTheirMetadata`, `verify_capabilities.py` |

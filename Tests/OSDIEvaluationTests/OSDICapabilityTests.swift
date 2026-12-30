@@ -7,8 +7,8 @@ import Testing
 /// Exercises every optional OSDI 0.4 item through one fixture whose values have a closed form.
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct OSDICapabilityTests {
-    private struct Point {
-        var f: [Double] = [], q: [Double] = [], g: [Double] = [], c: [Double] = [], next: [Double] = []
+    private struct Point: Equatable {
+        var f: [Double] = [], q: [Double] = [], conductances: [Double] = [], capacitances: [Double] = [], next: [Double] = []
         var noise: [Double] = [], limitF: [Double] = [], limitQ: [Double] = []
         var outcomes: OSDIEvaluationOutcomes = []
     }
@@ -25,7 +25,7 @@ struct OSDICapabilityTests {
                            _ body: (inout OSDIPreparedModel, OSDILibrary) throws -> Void) async throws {
         let library = try await load(name, limitFunctions: limitFunctions)
         do {
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+            var model = try library.makeModel(descriptorIndex: 0,
                 options: options(parameters, suppliesDelayHistory: suppliesDelayHistory))
             let result = Result { try body(&model, library) }
             model.close()
@@ -51,9 +51,9 @@ struct OSDICapabilityTests {
 
     private func evaluate(_ model: inout OSDIPreparedModel, _ context: OSDIEvaluationContext,
                           _ x: [Double], previous: [Double] = [0]) throws -> Point {
-        try OSDINativeModelEvaluator().evaluate(model: &model, context: context, unknowns: x.span,
+        try model.evaluate(context, unknowns: x.span,
                                                 previousState: previous.span) { view in
-            Point(f: copy(view.f), q: copy(view.q), g: copy(view.g), c: copy(view.c), next: copy(view.nextState),
+            Point(f: copy(view.f), q: copy(view.q), conductances: copy(view.conductances), capacitances: copy(view.capacitances), next: copy(view.nextState),
                   noise: copy(view.noiseDensities), limitF: copy(view.resistiveLimitingCorrections),
                   limitQ: copy(view.reactiveLimitingCorrections), outcomes: view.outcomes)
         }
@@ -71,6 +71,42 @@ struct OSDICapabilityTests {
         }
     }
 
+    // MARK: Interface
+
+    @Test func jacobianEntriesHoldEveryNonzeroPosition() async throws {
+        try await withModel { model, _ in
+            let x = [0.5, 0.1, 0.3], base = try evaluate(&model, x)
+            #expect(model.jacobianEntries.map { [$0.equationNodeIndex, $0.unknownNodeIndex] } == [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]])
+            // Two contributions share the position (0, 0).
+            #expect(base.conductances == [2, -2, 1, -2, 2] && base.capacitances == [3, 0, 0, 0, 0])
+            // An independent difference of the residuals finds the same positions, and no other one.
+            let matrix = try model.evaluate(.dc, unknowns: x.span, previousState: [0.0].span) { [positions = JacobianPositions(model)] in
+                positions.matrix($0.conductances)
+            }
+            for column in 0..<3 {
+                var low = x, high = x
+                low[column] -= 0.25; high[column] += 0.25
+                let lower = try evaluate(&model, low).f, upper = try evaluate(&model, high).f
+                for row in 0..<3 { #expect(abs((upper[row] - lower[row]) / 0.5 - matrix[row * 3 + column]) < 1e-12) }
+            }
+        }
+    }
+
+    @Test func anErrorOfTheReaderReachesTheCaller() async throws {
+        try await withModel { model, _ in
+            let x = [0.5, 0.1, 0.3], previous = [0.0], before = try evaluate(&model, x)
+            var isUnchanged = false
+            do throws(OSDIError) {
+                try model.evaluate(.dc, unknowns: x.span, previousState: previous.span) { view throws(OSDIError) in
+                    _ = try view.delay(at: 1)
+                }
+                Issue.record("The error of the reader was lost")
+            } catch { if case .invalidRange = error { isUnchanged = true } }
+            #expect(isUnchanged)
+            #expect(try evaluate(&model, x) == before)
+        }
+    }
+
     // MARK: Operating point
 
     @Test func operatingPointValuesMatchTheirMetadata() async throws {
@@ -82,10 +118,9 @@ struct OSDICapabilityTests {
             #expect(model.operatingPointMetadata[0].description == "Slope")
             let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, includesOperatingPoint: true)
             let x = [2.0, 0.5, 0], previous = [0.0]
-            let values = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                unknowns: x.span, previousState: previous.span) { view in
-                Result { try (0..<4).map { try view.operatingPointValue(at: $0) } }
-            }.get()
+            let values = try model.evaluate(context, unknowns: x.span, previousState: previous.span) { view throws(OSDIError) in
+                try (0..<4).map { index throws(OSDIError) in try view.operatingPointValue(at: index) }
+            }
             #expect(values == [.real(2), .integer(1), .string("second"), .realArray([1.5, 1.5])])
         }
     }
@@ -97,8 +132,8 @@ struct OSDICapabilityTests {
             // A read after an earlier request must not return the old value.
             _ = try evaluate(&model, requested, x)
             try expectNative(24) {
-                _ = try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: x.span,
-                    previousState: previous.span) { view in Result { try view.operatingPointValue(at: 0) } }.get()
+                _ = try model.evaluate(.dc, unknowns: x.span,
+                    previousState: previous.span) { view throws(OSDIError) in try view.operatingPointValue(at: 0) }
             }
         }
     }
@@ -107,10 +142,9 @@ struct OSDICapabilityTests {
         try await withModel { model, _ in
             let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, includesOperatingPoint: true)
             let x = [2.0, 0.5, 0], previous = [0.0]
-            let value = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                unknowns: x.span, previousState: previous.span) { view in
-                Result { try view.operatingPointValue(at: 4) }
-            }.get()
+            let value = try model.evaluate(context, unknowns: x.span, previousState: previous.span) { view throws(OSDIError) in
+                try view.operatingPointValue(at: 4)
+            }
             guard case .real(let number) = value else { Issue.record("Expected a real value"); return }
             #expect(number.isNaN)
         }
@@ -207,7 +241,7 @@ struct OSDICapabilityTests {
         }
         // A model without a limit table accepts the request, because it has nothing to limit.
         let library = try await load("state")
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+        var model = try library.makeModel(descriptorIndex: 0,
             options: OSDIPreparationOptions(parameters: [], simulationParameters: [],
                 temperatureKelvin: 300, connectedTerminalCount: 1, limits: EvaluationFixtureRequest.limits()))
         let result = Result { try evaluate(&model, .init(mode: .dc, timeSeconds: 0, limiting: .enabled), [3], previous: [2, 7]) }
@@ -217,7 +251,7 @@ struct OSDICapabilityTests {
 
     @Test func limitedValuesAreAnOutcomeWhileLimitingIsDisabled() async throws {
         let library = try await load("limiting")
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+        var model = try library.makeModel(descriptorIndex: 0,
             options: OSDIPreparationOptions(parameters: [], simulationParameters: [],
                 temperatureKelvin: 300, connectedTerminalCount: 1, limits: EvaluationFixtureRequest.limits()))
         let result = Result { try evaluate(&model, [3], previous: [2, 7]) }
@@ -243,8 +277,8 @@ struct OSDICapabilityTests {
             #expect(point2.f[0] == 3 + 5 + 0.5)
             let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, includesOperatingPoint: true)
             let x = [0.0, 0, 0], previous = [0.0]
-            let label = try OSDINativeModelEvaluator().evaluate(model: &model, context: context, unknowns: x.span,
-                previousState: previous.span) { view in Result { try view.operatingPointValue(at: 2) } }.get()
+            let label = try model.evaluate(context, unknowns: x.span,
+                previousState: previous.span) { view throws(OSDIError) in try view.operatingPointValue(at: 2) }
             #expect(label == .string("日本"))
         }
     }
@@ -276,8 +310,8 @@ struct OSDICapabilityTests {
             #expect(delay.outputNodeIndex == 2 && delay.hasMaximumDelay)
             #expect(!model.jacobianEntries.contains { $0.equationNodeIndex == delay.outputNodeIndex })
             let x = [2.0, 0.5, 0], previous = [0.0]
-            let value = try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: x.span,
-                previousState: previous.span) { view in Result { try view.delay(at: 0) } }.get()
+            let value = try model.evaluate(.dc, unknowns: x.span,
+                previousState: previous.span) { view throws(OSDIError) in try view.delay(at: 0) }
             #expect(value == OSDIDelayValue(delaySeconds: 1e-9 * 2.5, maximumDelaySeconds: 5e-9))
         }
     }
@@ -400,16 +434,18 @@ struct OSDICapabilityTests {
             let x = [1.0, 0, 0], previous = [0.0], frequency = 50.0
             let context = try OSDIEvaluationContext(mode: .noise, timeSeconds: 0, noiseFrequencyHz: frequency)
             let densities = try evaluate(&model, context, x).noise
-            let laws = try OSDINativeModelEvaluator().evaluate(model: &model, context: context, unknowns: x.span,
-                previousState: previous.span) { view in Result { try (0..<3).map { try view.noiseParameters(at: $0) } } }.get()
+            let laws = try model.evaluate(context, unknowns: x.span,
+                previousState: previous.span) { view throws(OSDIError) in
+                    try (0..<3).map { index throws(OSDIError) in try view.noiseParameters(at: index) }
+                }
             #expect(laws == [OSDINoiseParameters(power: 4e-21, exponent: 0), OSDINoiseParameters(power: 1e-12, exponent: 1.25), nil])
             for (index, law) in laws.enumerated() {
                 guard let law else { continue }
                 #expect(abs(law.power / pow(frequency, law.exponent) - densities[index]) <= densities[index] * 1e-15)
             }
             try expectNative(24) {
-                _ = try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: x.span,
-                    previousState: previous.span) { view in Result { try view.noiseParameters(at: 0) } }.get()
+                _ = try model.evaluate(.dc, unknowns: x.span,
+                    previousState: previous.span) { view throws(OSDIError) in try view.noiseParameters(at: 0) }
             }
         }
     }
@@ -418,15 +454,12 @@ struct OSDICapabilityTests {
         try await withModel(limitFunctions: OSDILimitFunction.spice3()) { model, _ in
             let x = [0.5, 0.1, 0.3]
             let base = try evaluate(&model, x, previous: [0.55])
-            func expectSame(_ point: Point, matrices: Bool = true) {
+            func expectSame(_ point: Point) {
                 #expect(point.f == base.f && point.q == base.q && point.next == base.next)
-                if matrices { #expect(point.g == base.g && point.c == base.c) }
+                #expect(point.conductances == base.conductances && point.capacitances == base.capacitances)
             }
             expectSame(try evaluate(&model, .init(mode: .dc, timeSeconds: 0, includesOperatingPoint: true), x, previous: [0.55]))
             expectSame(try evaluate(&model, .init(mode: .dc, timeSeconds: 0, limiting: .enabled), x, previous: [0.55]))
-            let entries = try evaluate(&model, .init(mode: .dc, timeSeconds: 0, jacobianLayout: .entries), x, previous: [0.55])
-            expectSame(entries, matrices: false)
-            #expect(entries.g.isEmpty && entries.c.isEmpty)
         }
     }
 }

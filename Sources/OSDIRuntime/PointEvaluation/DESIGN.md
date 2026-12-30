@@ -9,9 +9,9 @@ sessions over actual OSDI setup/eval callbacks; no circuit assembly or solver.
 
 Bridge explicit model/default and instance assignments, Kelvin temperature and
 connected terminals to COSDI. Copy immutable topology, parameter facts and setup
-diagnostics. Expose raw F/Q and row-major G/C plus explicit next state as scoped
-views. The overload without a context evaluates F/Q/G/C with DC and STATIC at time zero;
-the context overload selects the phase and the options below. Previous state is caller supplied; no implicit accepted-history commit.
+diagnostics. Expose raw F/Q, the Jacobian entries and explicit next state as scoped
+views. `OSDILibrary.makeModel` prepares, and `OSDIPreparedModel.evaluate` evaluates. The
+context selects the phase and the options below; `.dc` is DC and STATIC at time zero. Previous state is caller supplied; no implicit accepted-history commit.
 
 ## Related Designs
 
@@ -54,9 +54,10 @@ whose exclusive owner remains alive throughout the consumer callback. This uses
 ordinary Swift value return and does not add manual temporary allocation or extend
 an unsafe pointer lifetime.
 
-Output F/Q have raw descriptor node count N; G/C have N*N row-major entries.
-`jacobianEntries` lists the positions that can be nonzero, and each view has their
-values. The `entries` layout omits the G/C matrices. Inputs
+Output F/Q have raw descriptor node count N. `jacobianEntries` lists the positions that can be
+nonzero, and `conductances` and `capacitances` have one value for each of them. Every other
+position is zero. There is no matrix form: a caller that needs one writes each value to its
+position. Inputs
 have active unknown count M, including internal variables. Raw nodes retain their
 units, nature and raw-to-active/ground mapping. State input and next-state output
 have the advertised state count. Unknown/terminal vectors are not conflated.
@@ -78,7 +79,8 @@ The imported layout must compile and link without introducing a second owner.
 
 Explicit close takes the pointer under Mutex, destroys it outside Mutex, then drops
 the lease. Deinit destroys native storage before stored lease destruction. Closed
-models reject evaluation. A failed evaluation never invokes the result consumer.
+models reject evaluation. A failed evaluation never invokes the result consumer. An
+`OSDIError` of the consumer reaches the caller unchanged, and the model stays usable.
 
 ## Failure, Concurrency, and Constraints
 
@@ -116,9 +118,9 @@ success/failure tests verify that the immutable limits snapshot preserves behavi
 
 ## S4 Dynamic Evaluation Contract
 
-The context overload maps DC to DC|STATIC, AC to AC, transient to TRAN, explicit
+The context maps DC to DC|STATIC, AC to AC, transient to TRAN, explicit
 initialization to TRAN|IC|STATIC, and noise to AC|NOISE with CALC_NOISE. All request
-F/Q/G/C. Existing overloads select DC at time zero.
+F/Q/G/C.
 Native previous state and Q/integrator history remain separate. Every trial uses
 caller-provided accepted state and returns a candidate without committing it.
 

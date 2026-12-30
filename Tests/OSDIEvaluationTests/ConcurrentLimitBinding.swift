@@ -18,13 +18,12 @@ struct ConcurrentLimitBinding {
     }
 
     private static func limitedValue(_ library: OSDILibrary) throws -> Double {
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+        var model = try library.makeModel(descriptorIndex: 0,
             options: OSDIPreparationOptions(parameters: [], simulationParameters: [],
                 temperatureKelvin: 300, connectedTerminalCount: 2, limits: EvaluationFixtureRequest.limits(), suppliesDelayHistory: true))
         let x = [1.0, 0, 0], previous = [0.0]
         let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, limiting: .initializing)
-        let value = Result { try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: x.span, previousState: previous.span) { $0.nextState[0] } }
+        let value = Result { try model.evaluate(context, unknowns: x.span, previousState: previous.span) { $0.nextState[0] } }
         model.close()
         return try value.get()
     }

@@ -24,8 +24,7 @@ struct OSDIEvaluationTests {
         for point in fixtures.cases {
             let library = try await EvaluationArtifact(point.library).load()
             let options = try point.input.options()
-            var model = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: point.input.descriptorIndex, options: options)
+            var model = try library.makeModel(descriptorIndex: point.input.descriptorIndex, options: options)
             let reference = point.reference
             #expect(model.topology.nodes.map(\.name) == reference.nodes, "\(point.id)")
             #expect(model.topology.nodes.map(\.activeUnknownIndex) == reference.collapseMap, "\(point.id)")
@@ -38,9 +37,7 @@ struct OSDIEvaluationTests {
             }
             try compareParameters(model, reference)
             let previous = Array(repeating: 0.0, count: reference.stateCount)
-            let result = try OSDINativeModelEvaluator().evaluate(model: &model,
-                unknowns: reference.localUnknowns.span, previousState: previous.span) { Snapshot.capture($0) }
-            let actual = try result.get()
+            let actual = try evaluate(&model, reference.localUnknowns, previous)
             compare(actual.f, reference.f, "\(point.id).f")
             compare(actual.q, reference.q, "\(point.id).q")
             compare(actual.g, reference.g, "\(point.id).g")
@@ -90,8 +87,7 @@ struct OSDIEvaluationTests {
         for (parameters, expectedCode) in cases {
             let options = try point.input.options(parameters: parameters)
             do {
-                var model = try OSDINativeModelPreparer().prepare(library: library,
-                    descriptorIndex: 0, options: options)
+                var model = try library.makeModel(descriptorIndex: 0, options: options)
                 model.close()
                 Issue.record("Rejected assignment unexpectedly prepared")
             } catch {
@@ -105,7 +101,7 @@ struct OSDIEvaluationTests {
             }
         }
         let options = try point.input.options()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         model.close()
         try library.close()
     }
@@ -125,8 +121,7 @@ struct OSDIEvaluationTests {
             maximumDiagnosticCount: 1, maximumDiagnosticBytes: 1, maximumStringBytes: 1)
         let bridgeOptions = try point.input.options(limits: tiny)
         do {
-            var model = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: 0, options: bridgeOptions)
+            var model = try library.makeModel(descriptorIndex: 0, options: bridgeOptions)
             model.close()
             Issue.record("Insufficient workspace admitted lexical bridge tables")
         } catch { guard case .resourceLimit = error else { throw error } }
@@ -134,7 +129,7 @@ struct OSDIEvaluationTests {
         let options = try OSDIPreparationOptions(parameters: [], simulationParameters: [],
             temperatureKelvin: 300.15, connectedTerminalCount: 2, limits: tiny)
         do {
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+            var model = try library.makeModel(descriptorIndex: 0, options: options)
             model.close()
             Issue.record("Insufficient workspace prepared a model")
         } catch {
@@ -154,7 +149,7 @@ struct OSDIEvaluationTests {
         let point = try fixtures.point("rc-linear")
         let library = try await EvaluationArtifact(point.library).load()
         let options = try point.input.options()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         do {
             try library.close()
             Issue.record("A prepared native model did not retain the image")
@@ -164,18 +159,18 @@ struct OSDIEvaluationTests {
         let short = [0.8]
         var called = false
         do {
-            try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: short.span,
+            try model.evaluate(.dc, unknowns: short.span,
                 previousState: empty.span) { _ in called = true }
             Issue.record("Wrong active vector size was admitted")
         } catch { guard case .invalidRange = error else { throw error } }
         do {
-            try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: point.reference.localUnknowns.span,
+            try model.evaluate(.dc, unknowns: point.reference.localUnknowns.span,
                 previousState: extraState.span) { _ in called = true }
             Issue.record("Wrong previous-state size was admitted")
         } catch { guard case .invalidRange = error else { throw error } }
         let nonfinite = [Double.nan, 0]
         do {
-            try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: nonfinite.span,
+            try model.evaluate(.dc, unknowns: nonfinite.span,
                 previousState: empty.span) { _ in called = true }
             Issue.record("Nonfinite active input was admitted")
         } catch {
@@ -186,7 +181,7 @@ struct OSDIEvaluationTests {
         model.close()
         model.close()
         do {
-            try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: point.reference.localUnknowns.span,
+            try model.evaluate(.dc, unknowns: point.reference.localUnknowns.span,
                 previousState: empty.span) { _ in called = true }
             Issue.record("A closed prepared model evaluated")
         } catch { guard case .closed = error else { throw error } }
@@ -200,8 +195,7 @@ struct OSDIEvaluationTests {
         let point = try fixtures.point("rc-linear")
         let library = try await EvaluationArtifact(point.library).load()
         let options = try point.input.options()
-        var model = try OSDINativeModelPreparer().prepare(library: library,
-            descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         // The parent task owns the model throughout every child admission attempt.
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for _ in 0..<8 {
@@ -213,15 +207,13 @@ struct OSDIEvaluationTests {
         }
         #expect(failures.isEmpty, "\(failures)")
         let previous: [Double] = []
-        let callbackFailure = try OSDINativeModelEvaluator().evaluate(model: &model,
-            unknowns: point.reference.localUnknowns.span, previousState: previous.span) { view in
+        let callbackFailure = try model.evaluate(.dc, unknowns: point.reference.localUnknowns.span, previousState: previous.span) { view in
                 #expect(view.f.count == 2)
                 return Self.problemWhilePrepared(library, options)
             }
         #expect(callbackFailure == nil, "\(callbackFailure ?? "")")
         model.close()
-        var second = try OSDINativeModelPreparer().prepare(library: library,
-            descriptorIndex: 0, options: options)
+        var second = try library.makeModel(descriptorIndex: 0, options: options)
         second.close()
         try library.close()
     }
@@ -236,11 +228,11 @@ struct OSDIEvaluationTests {
             for index in 1...8 {
                 group.addTask {
                     do {
-                        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+                        var model = try library.makeModel(descriptorIndex: 0, options: options)
                         var state = [Double(index), 7]
                         for step in 1...500 {
                             let input = [Double(index)]
-                            let output = try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: input.span,
+                            let output = try model.evaluate(.dc, unknowns: input.span,
                                 previousState: state.span) { ($0.f[0], $0.nextState[0], $0.diagnosticCount) }
                             guard output == (Double(index * (step + 1)), Double(index * (step + 1)), 2) else {
                                 return "Model \(index) returned \(output) at step \(step)"
@@ -264,8 +256,8 @@ struct OSDIEvaluationTests {
     func laterModelsShareParameterMetadataAndKeepTheirOwnLimits() async throws {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
         let library = try await EvaluationArtifact(protocolPath("parameters", fixtures)).load()
-        var first = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
-        var second = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
+        var first = try library.makeModel(descriptorIndex: 0, options: protocolOptions())
+        var second = try library.makeModel(descriptorIndex: 0, options: protocolOptions())
         #expect(first.parameterMetadata.map(\.names) == [["gain", "amplification"]])
         #expect(second.parameterMetadata == first.parameterMetadata)
         #expect(second.resolvedParameters == first.resolvedParameters)
@@ -273,34 +265,11 @@ struct OSDIEvaluationTests {
         let small = try OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576, maximumDiagnosticCount: 16,
             maximumDiagnosticBytes: 4096, maximumStringBytes: UInt64(longest - 1))
         do {
-            var refused = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions(limits: small))
+            var refused = try library.makeModel(descriptorIndex: 0, options: protocolOptions(limits: small))
             refused.close()
             Issue.record("Shared metadata bypassed the limit of a later preparation")
         } catch { guard case OSDIError.resourceLimit = error else { throw error } }
         first.close(); second.close(); try library.close()
-    }
-
-    @Test
-    func entriesLayoutOmitsTheMatricesAndKeepsAllOtherOutputs() async throws {
-        let fixtures = try await ProtocolFixtureCache.shared.fixtures()
-        let library = try await EvaluationArtifact(protocolPath("state", fixtures)).load()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: protocolOptions())
-        #expect(model.jacobianEntries == [try OSDIJacobianEntry(equationNodeIndex: 0, unknownNodeIndex: 0, structure: [.resistive])])
-        let inputs = [3.0], previous = [2.0, 7.0]
-        for _ in 0..<2 {
-            // The helper compares this layout with the matrices.
-            let matrices = try evaluate(&model, inputs, previous)
-            #expect(matrices.g == [1] && matrices.c == [0])
-            let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, jacobianLayout: .entries)
-            let entries = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                unknowns: inputs.span, previousState: previous.span) { view in
-                #expect(view.g.isEmpty && view.c.isEmpty)
-                #expect(view.nextState[0] == 5 && view.nextState[1] == 7)
-                return (view.f[0], view.entryConductances[0], view.entryCapacitances[0])
-            }
-            #expect(entries == (5, 1, 0))
-        }
-        model.close(); try library.close()
     }
 
     @Test
@@ -309,7 +278,7 @@ struct OSDIEvaluationTests {
         let path = try protocolPath("state", fixtures)
         let library = try await EvaluationArtifact(path).load()
         let options = try protocolOptions()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         #expect(model.topology.stateCount == 2)
         let inputs = [3.0], previous = [2.0, 7.0]
         let first = try evaluate(&model, inputs, previous)
@@ -330,11 +299,11 @@ struct OSDIEvaluationTests {
                                    ("unknown_flags", 0x80000000, 17), ("nonfinite_output", 0, 19)] {
             let library = try await EvaluationArtifact(protocolPath(name, fixtures)).load()
             let options = try protocolOptions()
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+            var model = try library.makeModel(descriptorIndex: 0, options: options)
             let values = [3.0], previous = [2.0, 7.0]
             var called = false
             do {
-                try OSDINativeModelEvaluator().evaluate(model: &model, unknowns: values.span,
+                try model.evaluate(.dc, unknowns: values.span,
                     previousState: previous.span) { _ in called = true }
                 Issue.record("Native failure \(name) published an evaluation")
             } catch {
@@ -353,7 +322,7 @@ struct OSDIEvaluationTests {
         let fixtures = try await ProtocolFixtureCache.shared.fixtures()
         let library = try await EvaluationArtifact(protocolPath("diagnostics", fixtures)).load()
         let options = try protocolOptions()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         let first = try evaluate(&model, [3], [2, 7])
         #expect(first.diagnostics.map(\.message) == ["owned protocol warning", "literal protocol warning"])
         #expect(first.diagnostics.map(\.level) == [3, 19])
@@ -366,7 +335,7 @@ struct OSDIEvaluationTests {
             let limits = try OSDIEvaluationLimits(maximumWorkspaceBytes: 1_048_576,
                 maximumDiagnosticCount: 1, maximumDiagnosticBytes: 4096, maximumStringBytes: 4096)
             let configuration = try protocolOptions(limits: limits)
-            var prepared = try OSDINativeModelPreparer().prepare(library: image, descriptorIndex: 0, options: configuration)
+            var prepared = try image.makeModel(descriptorIndex: 0, options: configuration)
             do {
                 _ = try evaluate(&prepared, [3], [2, 7])
                 Issue.record("Diagnostic failure \(name) was admitted")
@@ -389,8 +358,7 @@ struct OSDIEvaluationTests {
             return "Close admitted while the prepared owner was live"
         } catch { guard case .libraryInUse = error else { return "Unexpected close error: \(error)" } }
         do {
-            var second = try OSDINativeModelPreparer().prepare(library: library,
-                descriptorIndex: 0, options: options)
+            var second = try library.makeModel(descriptorIndex: 0, options: options)
             second.close()
         } catch { return "Unexpected preparation error: \(error)" }
         return nil
@@ -432,25 +400,10 @@ struct OSDIEvaluationTests {
 
     private func evaluate(_ model: inout OSDIPreparedModel, _ values: [Double],
                           _ previous: [Double]) throws -> Snapshot {
-        let result = try OSDINativeModelEvaluator().evaluate(model: &model,
-            unknowns: values.span, previousState: previous.span) { Snapshot.capture($0) }
-        let snapshot = try result.get()
-        // The entries must describe the same matrices, and every other position must be zero.
-        let context = try OSDIEvaluationContext(mode: .dc, timeSeconds: 0, jacobianLayout: .entries)
-        let positions = model.jacobianEntries, count = model.topology.nodes.count
-        let (g, c) = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: values.span, previousState: previous.span) { view in
-            var g = Array(repeating: 0.0, count: count * count), c = g
-            for (index, position) in positions.enumerated() {
-                let target = position.equationNodeIndex * count + position.unknownNodeIndex
-                g[target] = view.entryConductances[index]
-                c[target] = view.entryCapacitances[index]
-            }
-            return (g, c)
+        let positions = JacobianPositions(model)
+        return try model.evaluate(.dc, unknowns: values.span, previousState: previous.span) { view throws(OSDIError) in
+            try Snapshot(view, positions)
         }
-        #expect(g.map(\.bitPattern) == snapshot.g.map(\.bitPattern))
-        #expect(c.map(\.bitPattern) == snapshot.c.map(\.bitPattern))
-        return snapshot
     }
 
     private func compare(_ actual: [Double], _ expected: [Double], _ field: String) {
@@ -470,17 +423,14 @@ struct OSDIEvaluationTests {
         let flags: UInt32
         let diagnostics: [OSDIDiagnostic]
 
-        static func capture(_ view: borrowing OSDIEvaluationView) -> Result<Self, OSDIError> {
-            var f: [Double] = [], q: [Double] = [], g: [Double] = [], c: [Double] = [], next: [Double] = []
-            for index in 0..<view.f.count { f.append(view.f[index]); q.append(view.q[index]) }
-            for index in 0..<view.g.count { g.append(view.g[index]); c.append(view.c[index]) }
-            for index in 0..<view.nextState.count { next.append(view.nextState[index]) }
-            var diagnostics: [OSDIDiagnostic] = []
-            do {
-                for index in 0..<view.diagnosticCount { diagnostics.append(try view.diagnostic(at: index)) }
-            } catch { return .failure(error) }
-            return .success(Self(f: f, q: q, g: g, c: c, nextState: next,
-                                 flags: view.outcomes.rawValue, diagnostics: diagnostics))
+        init(_ view: borrowing OSDIEvaluationView, _ positions: JacobianPositions) throws(OSDIError) {
+            func copy(_ span: borrowing Span<Double>) -> [Double] { (0..<span.count).map { span[$0] } }
+            f = copy(view.f); q = copy(view.q); nextState = copy(view.nextState)
+            g = positions.matrix(view.conductances); c = positions.matrix(view.capacitances)
+            flags = view.outcomes.rawValue
+            var messages: [OSDIDiagnostic] = []
+            for index in 0..<view.diagnosticCount { messages.append(try view.diagnostic(at: index)) }
+            diagnostics = messages
         }
     }
 }

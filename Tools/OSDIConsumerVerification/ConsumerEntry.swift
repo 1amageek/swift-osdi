@@ -94,7 +94,7 @@ enum ConsumerEntry {
             maximumDiagnosticCount: 256, maximumDiagnosticBytes: 65_536, maximumStringBytes: 65_536)
         let options = try OSDIPreparationOptions(parameters: [], simulationParameters: [],
             temperatureKelvin: 300.15, connectedTerminalCount: 1, limits: limits)
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0, options: options)
+        var model = try library.makeModel(descriptorIndex: 0, options: options)
         defer { model.close() }
         guard model.topology.activeUnknownCount == 1, model.topology.stateCount == 2 else {
             throw ConsumerFailure.invariant("Unexpected prepared topology")
@@ -106,12 +106,11 @@ enum ConsumerEntry {
             guard case .libraryInUse = error else { throw error }
         }
         let values = [3.0], previous = [2.0, 7.0]
-        let evaluator = OSDINativeModelEvaluator()
         let context = try OSDIEvaluationContext(mode: .transient, timeSeconds: 4)
         if fatal {
             var called = false
             do {
-                try evaluator.evaluate(model: &model, context: context, unknowns: values.span,
+                try model.evaluate(context, unknowns: values.span,
                     previousState: previous.span) { _ in called = true }
                 throw ConsumerFailure.invariant("Fatal evaluation succeeded")
             } catch let error as OSDIError {
@@ -120,16 +119,16 @@ enum ConsumerEntry {
             guard !called else { throw ConsumerFailure.invariant("Fatal evaluation published borrowed output") }
             return nil
         }
-        let first = try evaluator.evaluate(model: &model, context: context, unknowns: values.span,
+        let first = try model.evaluate(context, unknowns: values.span,
             previousState: previous.span) { ConsumerSnapshot.capture($0) }
-        let expected = ConsumerSnapshot(f: [5], q: [6], g: [1], c: [0], nextState: [5, 7])
+        let expected = ConsumerSnapshot(f: [5], q: [6], conductances: [1], capacitances: [0], nextState: [5, 7])
         guard first == expected else { throw ConsumerFailure.invariant("Unexpected F/Q/G/C or next state") }
-        let repeated = try evaluator.evaluate(model: &model, context: context, unknowns: values.span,
+        let repeated = try model.evaluate(context, unknowns: values.span,
             previousState: previous.span) { ConsumerSnapshot.capture($0) }
         guard repeated == first else { throw ConsumerFailure.invariant("Implicit state acceptance") }
         let wrong: [Double] = []
         do {
-            try evaluator.evaluate(model: &model, unknowns: wrong.span, previousState: previous.span) { _ in }
+            try model.evaluate(.dc, unknowns: wrong.span, previousState: previous.span) { _ in }
             throw ConsumerFailure.invariant("Wrong dimensions succeeded")
         } catch let error as OSDIError {
             guard case .invalidRange = error else { throw error }
@@ -137,7 +136,7 @@ enum ConsumerEntry {
         model.close()
         model.close()
         do {
-            try evaluator.evaluate(model: &model, unknowns: values.span, previousState: previous.span) { _ in }
+            try model.evaluate(.dc, unknowns: values.span, previousState: previous.span) { _ in }
             throw ConsumerFailure.invariant("Closed model evaluated")
         } catch let error as OSDIError {
             guard case .closed = error else { throw error }

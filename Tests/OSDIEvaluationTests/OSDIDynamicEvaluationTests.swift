@@ -19,17 +19,17 @@ struct OSDIDynamicEvaluationTests {
         let path = URL(fileURLWithPath: point.library).deletingLastPathComponent()
             .appendingPathComponent("dynamic_profile.osdi").path
         let library = try await EvaluationArtifact(path).load()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+        var model = try library.makeModel(descriptorIndex: 0,
             options: point.input.options())
         let inputs = [2.0, 0.0], previous: [Double] = []
         #expect(model.noiseSources.count == 2)
+        let positions = JacobianPositions(model)
         for (mode, time, phase) in [(OSDIEvaluationMode.dc, 0.0, 33.0), (.ac, 0, 2),
                                     (.transient, 1.5, 4), (.transientInitialization, 0, 44), (.noise, 0, 18)] {
             let context = try OSDIEvaluationContext(mode: mode, timeSeconds: time,
                 noiseFrequencyHz: mode == .noise ? 100 : nil)
-            let result = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                unknowns: inputs.span, previousState: previous.span) { view in
-                (view.f[0], view.q[0], view.g[0], view.c[0], view.noiseDensities.count,
+            let result = try model.evaluate(context, unknowns: inputs.span, previousState: previous.span) { view in
+                (view.f[0], view.q[0], positions.matrix(view.conductances)[0], positions.matrix(view.capacitances)[0], view.noiseDensities.count,
                  view.maximumTimestep, copyValues(view.noiseDensities))
             }
             #expect(abs(result.0 - (phase + time + 0.002)) < 1e-12)
@@ -47,14 +47,12 @@ struct OSDIDynamicEvaluationTests {
             }
         }
         let zero = [0.0, 0.0]
-        let noBound = try OSDINativeModelEvaluator().evaluate(model: &model,
-            unknowns: zero.span, previousState: previous.span) { $0.maximumTimestep }
+        let noBound = try model.evaluate(.dc, unknowns: zero.span, previousState: previous.span) { $0.maximumTimestep }
         #expect(noBound == nil)
         let negative = [-1.0, 0.0]
         var called = false
         do {
-            try OSDINativeModelEvaluator().evaluate(model: &model,
-                unknowns: negative.span, previousState: previous.span) { _ in called = true }
+            try model.evaluate(.dc, unknowns: negative.span, previousState: previous.span) { _ in called = true }
             Issue.record("Invalid bound was admitted")
         } catch { #expect(!called) }
         model.close(); try library.close()
@@ -75,14 +73,13 @@ struct OSDIDynamicEvaluationTests {
         for name in ["nonfinite_noise"] {
             guard let fixture = fixtures.protocolLibraries[name] else { throw EvaluationFixtureError.invalidReference(name) }
             let library = try await EvaluationArtifact(fixture.path).load()
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+            var model = try library.makeModel(descriptorIndex: 0,
                 options: OSDIPreparationOptions(parameters: [], simulationParameters: [],
                     temperatureKelvin: 300.15, connectedTerminalCount: 1, limits: limits))
             let x = [1.0], previous = [2.0, 7.0]
             var called = false
             do {
-                try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                    unknowns: x.span, previousState: previous.span) { _ in called = true }
+                try model.evaluate(context, unknowns: x.span, previousState: previous.span) { _ in called = true }
                 Issue.record("Nonfinite spectrum was admitted")
             } catch {
                 guard case .native(let issue) = error else { throw error }
@@ -101,12 +98,11 @@ struct OSDIDynamicEvaluationTests {
         for (name, expected) in [("negative_noise", 1.0), ("negative_zero_noise", 0.0)] {
             let fixture = try #require(fixtures.protocolLibraries[name])
             let library = try await EvaluationArtifact(fixture.path).load()
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+            var model = try library.makeModel(descriptorIndex: 0,
                 options: OSDIPreparationOptions(parameters: [], simulationParameters: [],
                     temperatureKelvin: 300.15, connectedTerminalCount: 1, limits: limits))
             let x = [1.0], previous = [2.0, 7.0]
-            let result = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                unknowns: x.span, previousState: previous.span) { copyValues($0.noiseDensities) }
+            let result = try model.evaluate(context, unknowns: x.span, previousState: previous.span) { copyValues($0.noiseDensities) }
             #expect(model.noiseSources.count == 1 && model.noiseSources[0].kind == .white)
             compareExact(result, [expected], name + ".fixedBiasPSD")
             model.close(); try library.close()
@@ -119,18 +115,15 @@ struct OSDIDynamicEvaluationTests {
         guard let fixture = fixtures.protocolLibraries["state"] else { throw EvaluationFixtureError.invalidReference("state") }
         let library = try await EvaluationArtifact(fixture.path).load()
         let limits = try EvaluationFixtureRequest.limits()
-        var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: 0,
+        var model = try library.makeModel(descriptorIndex: 0,
             options: OSDIPreparationOptions(parameters: [], simulationParameters: [], temperatureKelvin: 300.15,
                 connectedTerminalCount: 1, limits: limits))
         let x = [3.0], accepted = [2.0, 7.0]
         let context = try OSDIEvaluationContext(mode: .transient, timeSeconds: 0.5)
-        let candidate = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: x.span, previousState: accepted.span) { copyValues($0.nextState) }
+        let candidate = try model.evaluate(context, unknowns: x.span, previousState: accepted.span) { copyValues($0.nextState) }
         let other = [9.0]
-        _ = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: other.span, previousState: accepted.span) { copyValues($0.nextState) }
-        let retry = try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: x.span, previousState: accepted.span) { copyValues($0.nextState) }
+        _ = try model.evaluate(context, unknowns: other.span, previousState: accepted.span) { copyValues($0.nextState) }
+        let retry = try model.evaluate(context, unknowns: x.span, previousState: accepted.span) { copyValues($0.nextState) }
         #expect(candidate == [5, 7]); #expect(retry == candidate)
         model.close(); try library.close()
     }
@@ -177,7 +170,7 @@ struct OSDIDynamicEvaluationTests {
                 simulationParameters: [OSDISimulationParameter(name: "gmin", value: .real(0))],
                 temperatureKelvin: input.temperatureKelvin, connectedTerminalCount: input.connectedTerminalCount,
                 limits: EvaluationFixtureRequest.limits())
-            var model = try OSDINativeModelPreparer().prepare(library: library, descriptorIndex: input.descriptorIndex, options: options)
+            var model = try library.makeModel(descriptorIndex: input.descriptorIndex, options: options)
             let values = Dictionary(uniqueKeysWithValues: unknowns.map { ($0.id, $0.value) })
             var x = Array(repeating: 0.0, count: model.topology.activeUnknownCount)
             var base = [fact.path, String(input.descriptorIndex), String(input.temperatureKelvin), String(input.connectedTerminalCount)]
@@ -229,8 +222,7 @@ struct OSDIDynamicEvaluationTests {
                     }
                     var called = false
                     do {
-                        try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-                            unknowns: x.span, previousState: input.previousState.span) { _ in called = true }
+                        try model.evaluate(context, unknowns: x.span, previousState: input.previousState.span) { _ in called = true }
                         Issue.record("\(label): nonfinite raw-noise rejection contract published an evaluation")
                     } catch {
                         guard case .native(let issue) = error else {
@@ -278,10 +270,10 @@ struct OSDIDynamicEvaluationTests {
 
     private func evaluate(_ model: inout OSDIPreparedModel, context: OSDIEvaluationContext,
                           x: [Double], previous: [Double]) throws -> PointValues {
-        try OSDINativeModelEvaluator().evaluate(model: &model, context: context,
-            unknowns: x.span, previousState: previous.span) { view in
-            PointValues(f: copyValues(view.f), q: copyValues(view.q), g: copyValues(view.g),
-                c: copyValues(view.c), noise: copyValues(view.noiseDensities), nextState: copyValues(view.nextState),
+        let positions = JacobianPositions(model)
+        return try model.evaluate(context, unknowns: x.span, previousState: previous.span) { view in
+            PointValues(f: copyValues(view.f), q: copyValues(view.q), g: positions.matrix(view.conductances),
+                c: positions.matrix(view.capacitances), noise: copyValues(view.noiseDensities), nextState: copyValues(view.nextState),
                 flags: view.outcomes.rawValue, maximumTimestep: view.maximumTimestep)
         }
     }

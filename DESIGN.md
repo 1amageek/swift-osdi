@@ -58,7 +58,7 @@ prerequisite or an additional product in this composition task.
 
 Removal of the `COSDI` library product and replacement of `osdi-inspect` and
 `osdi-evaluate` are version 2.0 compatibility changes. Existing 1.x tags and
-qualification receipts remain immutable. CLI payload schemas remain unchanged:
+qualification receipts remain immutable. CLI payload schemas of that version remained unchanged:
 `osdi inspect --request`, `osdi evaluate --request`, and
 `osdi precision --request` replace the former executable/precision-flag selection.
 A moved/rebuilt worker requires a fresh exact worker/numeric-profile binding.
@@ -87,7 +87,7 @@ Native images are not WASM/Embedded artifacts.
 | [Evaluation verification](Tools/OSDIEvaluationVerification/DESIGN.md) | child | Exact source/compiler/model qualification inputs | Source-faithful all-coordinate point evidence | Default small-signal specialization does not qualify unrestricted auxiliary F/Q/G/C |
 | [Standalone verification](Tools/OSDIStandaloneVerification/DESIGN.md) | child | Bounded deterministic native test execution | Independent checkout test lanes | Generic fixture success is distinct from optional real-model qualification |
 | [External consumer verification](Tools/OSDIConsumerVerification/DESIGN.md) | child | Separate package consuming public products and exact revisions | API/CLI success, failure and persisted result comparison | A local immutable Git clone does not prove canonical remote availability |
-| [OSDIRuntime](Sources/OSDIRuntime/DESIGN.md) | child | Model-local preparation, borrowed results and owner lifetime | External circuit consumers compose its public protocols | Consumers own persistent matrix addresses, solving, state acceptance and all-history proof |
+| [OSDIRuntime](Sources/OSDIRuntime/DESIGN.md) | child | Model-local preparation, borrowed results and owner lifetime | External circuit consumers call `load`, `makeModel` and `evaluate` | Consumers own persistent matrix addresses, solving, state acceptance and all-history proof |
 
 ## Architecture
 
@@ -138,7 +138,7 @@ failed native cleanup -> explicit retryable cleanup owner in the typed error
 ```
 
 Ordinary execution never launches or installs a compiler. `osdi inspect` inspects
-metadata and exercises storage. `osdi evaluate` invokes the public preparation/evaluation protocols
+metadata. `osdi evaluate` invokes the public model preparation and evaluation
 and serializes raw descriptor-coordinate values plus topology and exact inputs.
 Neither command claims a solved circuit, physical operating point or interval proof.
 
@@ -277,7 +277,7 @@ Historical S4 development also used the immutable exact local Git availability
 exception; it does not apply to a release. External circuit consumers, including
 CoreSpice, own solver, acceptance, integration and finalization. This package owns
 explicit mode/time/IC context, independent noise-source facts, fresh scoped PSD and a
-per-evaluation optional timestep limit. Existing DC calls and schema 1 stay fixed.
+per-evaluation optional timestep limit. Version 3.0 has one point request format; see [SPEC](SPEC.md).
 
 S4 additionally publishes immutable [reactive-row presence](Sources/OSDIContracts/ModelEvaluation/DESIGN.md#reactive-residual-presence)
 from admitted ABI metadata. Consumers may use that public structural fact without

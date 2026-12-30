@@ -15,7 +15,19 @@
   the SDK refuses such a model if the last count passes the end of the table.
 - **Breaking:** `$finish`, `$stop` and limited values are outcomes of a successful
   evaluation. They were failures.
-- Add the CLI request schema 3. Schemas 1 and 2 stay valid.
+- **Breaking:** `OSDILibrary.makeModel(descriptorIndex:options:)` and
+  `OSDIPreparedModel.evaluate(_:unknowns:previousState:_:)` replace the preparer and evaluator
+  types. The protocols `OSDILibraryLoading`, `OSDIModelPreparing` and `OSDIModelEvaluating` are
+  removed, because each had one implementation and no other type could create its results.
+- **Breaking:** the function that reads a result can throw `OSDIError`.
+- **Breaking:** the Jacobian has one form. `conductances` and `capacitances` give one value for
+  each entry of `jacobianEntries`. The matrices and `jacobianLayout` are removed.
+- **Breaking:** `OSDIStorage` and `makeStorage` are no longer public. They gave
+  zeroed memory that no evaluation uses.
+- **Breaking:** `osdi evaluate` accepts only request schema 3, without `profile`. Schemas 1 and 2
+  fail with `unsupported_schema`. Reports state `outcomes` by name instead of `modelFlags`.
+- **Breaking:** `osdi inspect` accepts only request schema 2, without `verifyStorage`.
+- `osdi precision` keeps its request and report formats.
 - Reduce the time that the SDK adds to one evaluation.
 - Add `release_gate.py`, which checks the four BSIM families for the exact commit.
 

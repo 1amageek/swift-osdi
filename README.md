@@ -81,6 +81,13 @@ tools retain Python where required; those gates are separate from ordinary tests
 | Array parameters are refused | `OSDIParameterValue` has array cases |
 | Models with `absdelay` are refused | Preparation succeeds with `suppliesDelayHistory: true` |
 | Natures appear only as raw references | `OSDILibrary.natures`, `disciplines` and `nature(for:)` |
+| `OSDINativeModelPreparer().prepare(library:descriptorIndex:options:)` | `library.makeModel(descriptorIndex:options:)` |
+| `OSDINativeModelEvaluator().evaluate(model:context:…)` | `model.evaluate(context, …)`; pass `.dc` where no context was given |
+| Matrices `g` and `c`, or `entryConductances` and `entryCapacitances` | `conductances` and `capacitances`, one value for each of `jacobianEntries` |
+| `osdi evaluate` schemas 1 and 2 with `profile` | Schema 3 without `profile`; `context` is required for evaluate |
+| Report field `modelFlags` of a successful evaluation | `outcomes` |
+| `osdi inspect` schema 1 with `verifyStorage` | Schema 2 without it; the report has no `storageVerified` |
+| `OSDIStorage` and `makeStorage` | Removed; a model owns its native storage |
 
 A caller that assembles a circuit must read `outcomes`. A limited evaluation has not
 converged, and its caller must subtract the limiting corrections from the residual.
@@ -215,10 +222,10 @@ and dependency licenses must permit that use.
 
 ## Public API
 
-Depend on the public `OSDIContracts` and `OSDIRuntime` products. The main seams are
-`OSDILibraryLoading`, `OSDIModelPreparing`, `OSDIModelEvaluating`,
-`OSDIPrecisionSessionPreparing`/`OSDIPrecisionEvaluating`, and the separate range
-preparation/evaluation protocols. Artifact access is injected through
+Depend on the public `OSDIContracts` and `OSDIRuntime` products. The point API has three
+operations: `OSDINativeLibraryLoader.load`, `OSDILibrary.makeModel` and
+`OSDIPreparedModel.evaluate`. The precision API has its own preparation and evaluation
+protocols. Artifact access is injected through
 CircuiteFoundation's `ArtifactAccessing`; runtime verifies the expected content
 identity before loading staged bytes.
 
@@ -230,9 +237,9 @@ owns their proof scope and limitations.
 ```text
 exact artifact reference + source + read budget + load limits
   -> OSDINativeLibraryLoader.load
-  -> OSDINativeModelPreparer.prepare(options)
+  -> library.makeModel(descriptorIndex, options)
   -> immutable topology / resolved parameters + exclusive prepared model
-  -> OSDINativeModelEvaluator.evaluate(context, unknowns, previousState)
+  -> model.evaluate(context, unknowns, previousState)
   -> synchronous scoped output view
   -> close prepared model -> close library/source owners
 ```
@@ -251,12 +258,10 @@ func residuals(
     unknowns: [Double],
     previousState: [Double]
 ) throws -> [Double] {
-    var model = try OSDINativeModelPreparer().prepare(
-        library: library, descriptorIndex: 0, options: options)
+    var model = try library.makeModel(descriptorIndex: 0, options: options)
     defer { model.close() }
-    return try OSDINativeModelEvaluator().evaluate(
-        model: &model, context: context, unknowns: unknowns.span,
-        previousState: previousState.span
+    return try model.evaluate(
+        context, unknowns: unknowns.span, previousState: previousState.span
     ) { view in
         var values: [Double] = []
         values.reserveCapacity(view.f.count)
@@ -295,41 +300,36 @@ All ordinary requests bind these required fields:
 | `limits` | Explicit `maximumDescriptors`, `maximumMetadataBytes`, `maximumStorageBytes` |
 | `readBudget` | Explicit `maximumPageByteCount`, `maximumTotalByteCount`, `maximumPageCount`, `maximumWorkUnitCount`, `maximumDurationNanoseconds` |
 
-Inspection uses schema `1` and `verifyStorage`. Its storage limit covers admitted
+Inspection uses schema `2` and refuses every other version. Its storage limit covers admitted
 per-descriptor model/instance storage and advertised Jacobian capacities, not
 aggregate process/image memory.
 
-Ordinary evaluation adds:
+Ordinary evaluation uses schema `3` and refuses every other version. It adds:
 
 | Field | Contract |
 |---|---|
 | `operation` | `prepare` or `evaluate` |
 | `descriptorIndex` | Zero-based descriptor index |
-| `parameters` | Name, model/instance scope and typed real/integer/string value; schema 3 also accepts arrays |
+| `parameters` | Name, model/instance scope and typed real/integer/string value or array |
 | `simulationParameters` | Explicit name and typed real/string value |
 | `temperatureKelvin`, `connectedTerminalCount` | Finite positive Kelvin and connected terminal count |
 | `evaluationLimits` | Explicit workspace, diagnostic count/bytes and string byte limits |
 | `localUnknowns`, `previousState` | Both required for evaluate; complete prepared-order vectors |
+| `context` | Required for evaluate: `mode`, `timeSeconds`, and `noiseFrequencyHz` for noise; optional `limiting`, `operatingPoint` and `nodeset` |
+| `limitFunctions`, `suppliesDelayHistory` | Optional: `spice3`, and the declaration for models with delays |
 
-Schema `1` selects `profile: dc-static-point`. Schema `2` selects
-`profile: dynamic-point` and requires an explicit `context` with `mode`,
-`timeSeconds`, and `noiseFrequencyHz` for noise. Supported contexts expose DC, AC,
-transient, transient initialization and fixed-bias source-noise evaluation;
-source noise is not output-circuit noise, Pnoise or stochastic transient noise.
-
-Schema `3` selects `profile: complete-point`. It adds `limitFunctions` (`spice3`),
-`suppliesDelayHistory` and the context fields `limiting`, `operatingPoint` and `nodeset`.
-Its report adds the outcomes, corrections, operating-point values, delays, noise parameters,
-inputs, natures and disciplines.
+The modes are DC, AC, transient, transient initialization and fixed-bias source noise;
+source noise is not output-circuit noise, Pnoise or stochastic transient noise. The report
+states `outcomes` by name. `$finish`, `$stop` and limited values do not fail the evaluation.
 
 Prepare first to discover raw-to-active/ground mappings, internal unknowns,
 parameter values and state length. Generated setup owns defaults and given flags;
 the CLI does not invent missing simulation parameters. Changes to parameters or
 temperature can change the prepared topology.
 
-F/Q have raw node length N and G/C are raw row-major N by N matrices, including
-collapsed raw nodes. A context with `jacobianLayout: .entries` returns only the values
-at `OSDIPreparedModel.jacobianEntries`. Several prepared models can share one library
+F/Q have raw node length N, including collapsed raw nodes. The Jacobian has one conductance
+and one capacitance for each entry of `OSDIPreparedModel.jacobianEntries`; every other
+position is zero. Several prepared models can share one library
 and can be evaluated at the same time. `OSDINativeLibraryLoader(stagedCopyRetention: .kept)`
 leaves the verified model file for later loads, which skip the first-load check of macOS. `nextState` is a candidate, with no implicit acceptance.
 Workspace limits exclude mapped libraries, Swift/report serialization and total

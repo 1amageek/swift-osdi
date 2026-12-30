@@ -53,13 +53,24 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
         if let handle { cs_osdi_evaluator_destroy(handle) }
     }
 
-    internal mutating func evaluate<Result>(context: OSDIEvaluationContext, unknowns: borrowing Span<Double>, previousState: borrowing Span<Double>,
-                                            _ body: (OSDIEvaluationView) -> Result) throws(OSDIError) -> Result {
+    /// Evaluates the model once and gives the result to `body`.
+    ///
+    /// The evaluation neither solves a circuit nor accepts the next state. The result is valid only
+    /// during the call of `body`.
+    ///
+    /// - Parameters:
+    ///   - context: The analysis, its time and the requested options.
+    ///   - unknowns: One value for each active unknown, in the order of `topology`.
+    ///   - previousState: One value for each state.
+    /// - Returns: The value that `body` returns.
+    /// - Throws: The reason why the evaluation failed, without a call of `body`, or the error of `body`.
+    public mutating func evaluate<Result>(_ context: OSDIEvaluationContext, unknowns: borrowing Span<Double>, previousState: borrowing Span<Double>,
+                                          _ body: (OSDIEvaluationView) throws(OSDIError) -> Result) throws(OSDIError) -> Result {
         guard let handle = state.withLock({ $0.handle }) else { throw .closed }
         guard unknowns.count == topology.activeUnknownCount, previousState.count == topology.stateCount else { throw .invalidRange }
         var error = cs_osdi_error()
         var nativeContext = cs_osdi_evaluation_context(mode: context.mode.rawValue, time_seconds: context.timeSeconds,
-            noise_frequency_hz: context.noiseFrequencyHz ?? 0, jacobian_layout: context.jacobianLayout.rawValue,
+            noise_frequency_hz: context.noiseFrequencyHz ?? 0,
             limiting: context.limiting.rawValue, operating_point: context.includesOperatingPoint ? 1 : 0, nodeset: context.isNodeset ? 1 : 0)
         let (status, result) = unknowns.withUnsafeBufferPointer { values in
             previousState.withUnsafeBufferPointer { previous in
@@ -71,12 +82,10 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
         }
         guard status == 0 else { throw .native(NativeIssueBridge.issue(error)) }
         let nodes = topology.nodes.count, states = topology.stateCount
-        let entries = jacobianEntries.count, hasMatrices = context.jacobianLayout == .matrices
-        let (matrixCount, overflow) = hasMatrices ? nodes.multipliedReportingOverflow(by: nodes) : (0, false)
-        guard !overflow, Int(result.node_count) == nodes,
+        let entries = jacobianEntries.count
+        guard Int(result.node_count) == nodes,
               Int(result.active_unknown_count) == topology.activeUnknownCount, Int(result.state_count) == states,
               nodes == 0 || (result.f != nil && result.q != nil),
-              matrixCount == 0 || (result.g != nil && result.c != nil),
               Int(result.jacobian_count) == entries,
               entries == 0 || (result.jacobian_g != nil && result.jacobian_c != nil),
               states == 0 || result.next_state != nil,
@@ -90,8 +99,6 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
               result.diagnostic_count == 0 || result.diagnostics != nil else { throw .invalidRange }
         let f = nodes == 0 ? Span<Double>() : Span(_unsafeStart: result.f!, count: nodes)
         let q = nodes == 0 ? Span<Double>() : Span(_unsafeStart: result.q!, count: nodes)
-        let g = matrixCount == 0 ? Span<Double>() : Span(_unsafeStart: result.g!, count: matrixCount)
-        let c = matrixCount == 0 ? Span<Double>() : Span(_unsafeStart: result.c!, count: matrixCount)
         let conductances = entries == 0 ? Span<Double>() : Span(_unsafeStart: result.jacobian_g!, count: entries)
         let capacitances = entries == 0 ? Span<Double>() : Span(_unsafeStart: result.jacobian_c!, count: entries)
         let next = states == 0 ? Span<Double>() : Span(_unsafeStart: result.next_state!, count: states)
@@ -99,7 +106,7 @@ public struct OSDIPreparedModel: ~Copyable, Sendable {
         let hasCorrections = context.limiting != .disabled && nodes > 0
         let limitF = hasCorrections ? Span(_unsafeStart: result.limit_f!, count: nodes) : Span<Double>()
         let limitQ = hasCorrections ? Span(_unsafeStart: result.limit_q!, count: nodes) : Span<Double>()
-        return body(OSDIEvaluationView(f: f, q: q, g: g, c: c, entryConductances: conductances, entryCapacitances: capacitances, nextState: next, noiseDensities: noise,
+        return try body(OSDIEvaluationView(f: f, q: q, conductances: conductances, capacitances: capacitances, nextState: next, noiseDensities: noise,
             maximumTimestep: result.has_maximum_timestep == 0 ? nil : result.maximum_timestep, outcomes: OSDIEvaluationOutcomes(rawValue: result.model_flags),
             resistiveLimitingCorrections: limitF, reactiveLimitingCorrections: limitQ,
             diagnosticCount: Int(result.diagnostic_count), nativeDiagnostics: result.diagnostics,
