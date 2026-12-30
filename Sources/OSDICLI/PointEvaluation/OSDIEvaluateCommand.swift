@@ -25,7 +25,8 @@ enum OSDIEvaluateCommand {
             if decoded.operation == "prepare" {
                 print("OSDI preparation passed; topology and parameter facts only" + summary(report.prepared?.setupOutcomes))
             } else {
-                print("OSDI point evaluation passed; raw F/Q/G/C only, no circuit solution" + summary(report.evaluation?.outcomes))
+                let setup = summary(report.prepared?.setupOutcomes, label: "setup outcomes")
+                print("OSDI point evaluation passed; raw F/Q/G/C only, no circuit solution" + setup + summary(report.evaluation?.outcomes))
             }
         } catch {
             let report = OSDIEvaluateReport(succeeded: false, requestBinding: binding,
@@ -42,9 +43,9 @@ enum OSDIEvaluateCommand {
     }
 
     /// States the outcomes of a model, because the caller decides whether the analysis goes on.
-    private static func summary(_ outcomes: [String]?) -> String {
+    private static func summary(_ outcomes: [String]?, label: String = "outcomes") -> String {
         guard let outcomes, !outcomes.isEmpty else { return "" }
-        return "; outcomes: " + outcomes.joined(separator: ", ")
+        return "; \(label): " + outcomes.joined(separator: ", ")
     }
 
     private static func requestBinding(_ data: Data) throws -> OSDIEvaluateReport.Binding {

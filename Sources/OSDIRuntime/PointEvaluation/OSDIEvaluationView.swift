@@ -73,10 +73,11 @@ public struct OSDIEvaluationView: ~Escapable {
 
     /// Returns the frequency law of a source, or `nil` for a table source, which has none.
     ///
-    /// - Throws: A native issue if this is not a noise evaluation or a value is nonfinite.
+    /// - Throws: A native issue if this is not a noise evaluation.
     public func noiseParameters(at index: Int) throws(OSDIError) -> OSDINoiseParameters? {
         guard facts.noiseSources.indices.contains(index) else { throw .invalidRange }
-        if facts.noiseSources[index].kind == .table { return nil }
+        // Only noise evaluations have a density for each declared source.
+        if index < noiseDensities.count, facts.noiseSources[index].kind == .table { return nil }
         var power = 0.0, exponent = 0.0, error = cs_osdi_error()
         guard cs_osdi_evaluator_noise_parameters(evaluator, UInt32(index), &power, &exponent, &error) == 0 else {
             throw .native(NativeIssueBridge.issue(error))

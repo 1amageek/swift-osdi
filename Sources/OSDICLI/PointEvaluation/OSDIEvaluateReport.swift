@@ -121,7 +121,7 @@ struct OSDIEvaluateReport: Codable {
     }
     struct NamedValue: Codable {
         let name: String
-        let value: OSDIEvaluateRequest.Value
+        let value: OSDIOperatingPointReportValue
     }
     struct DelayValue: Codable {
         let delaySeconds: Double

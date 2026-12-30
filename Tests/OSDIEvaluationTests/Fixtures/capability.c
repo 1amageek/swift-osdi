@@ -143,6 +143,10 @@ static uint32_t evaluate(void *handle, void *instance_, void *model_, OsdiSimInf
     if (info->flags & CALC_OP) {
         instance->gm = g; instance->region = v > 0 ? 1 : -1; instance->label = model->labels[1];
         instance->vector[0] = v; instance->vector[1] = limited; instance->undefined = 0.0 / 0.0;
+        /* Select exceptional observations without changing the circuit equations. */
+        if (instance->fault == 71) instance->vector[1] = NAN;
+        if (instance->fault == 72) instance->vector[1] = INFINITY;
+        if (instance->fault == 73) instance->vector[1] = -INFINITY;
     }
     instance->delay = CAPABILITY_MODE == 1 ? -1e-9 : 1e-9 * (1 + fabs(v)); instance->maximum_delay = 5e-9;
     if (v > 10) result |= EVAL_RET_FLAG_FINISH;
@@ -170,8 +174,13 @@ static void load_noise(void *instance, void *model, double frequency, double *de
     destination[0] = -4e-21; destination[1] = 1e-12 / pow(frequency, 1.25); destination[2] = 1 / (1 + frequency);
 }
 static void noise_parameters(void *instance, void *model, double *power, double *exponent) {
-    (void)instance; (void)model;
-    power[0] = -4e-21; exponent[0] = 0; power[1] = 1e-12; exponent[1] = 1.25; power[2] = 0; exponent[2] = 0;
+    (void)model;
+    int fault = ((Instance *)instance)->fault;
+    power[0] = -4e-21; exponent[0] = 0;
+    power[1] = fault == 81 ? NAN : 1e-12;
+    exponent[1] = fault == 82 ? INFINITY : 1.25;
+    /* Table slots have no law and must not participate in the finite check. */
+    power[2] = NAN; exponent[2] = NAN;
 }
 /* The coverage table marks the callbacks below as derived. The SDK must never call them. */
 static void residual(void *instance, void *model, double *destination) { (void)instance; (void)model; (void)destination; abort(); }

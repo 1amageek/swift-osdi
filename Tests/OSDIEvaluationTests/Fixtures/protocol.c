@@ -99,7 +99,10 @@ static void jacobian_offset(void *instance,void *model,size_t offset) {
     (void)instance;(void)model;(void)offset;abort();
 }
 static void noise_parameters(void *instance,void *model,double *power,double *exponent) {
-    (void)instance;(void)model;(void)power;(void)exponent;abort();
+    (void)instance;(void)model;
+    if (PROTOCOL_MODE != 10 && PROTOCOL_MODE != 14) abort();
+    power[0] = PROTOCOL_MODE == 10 ? -1 : -0.0;
+    exponent[0] = 0;
 }
 #if PROTOCOL_MODE == 10 || PROTOCOL_MODE == 11 || PROTOCOL_MODE == 14
 static OsdiNoiseSource noise_sources[]={{"invalid-spectrum",{0,UINT32_MAX}}};

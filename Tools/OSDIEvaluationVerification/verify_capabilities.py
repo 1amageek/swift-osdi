@@ -142,6 +142,41 @@ def family_points(manifest, identifiers):
     return points
 
 
+def check_report_edges(args, fixtures, receipts):
+    """Exercise the real report writer, rereader and terminal messages with an ABI fixture."""
+    library = args.output / 'report-edges.dylib'
+    run(['/usr/bin/clang', '-dynamiclib', '-DCAPABILITY_MODE=2', '-I', fixtures.parents[2] / 'Sources/COSDI/ABI',
+         fixtures / 'capability.c', '-o', library], args.output, 'compile-report-edges', receipts)
+    size = library.stat().st_size
+    pages = (size + 65535) // 65536
+    request = json.loads((args.output / 'nodeset-dc-request.json').read_bytes())
+    request.update(libraryPath=str(library), expectedSHA256=digest(library), expectedByteCount=size,
+                   descriptorIndex=0, parameters=[], simulationParameters=[], connectedTerminalCount=2,
+                   previousState=[0], context=dict(mode='dc', timeSeconds=0, operatingPoint=True))
+    request['readBudget'].update(maximumTotalByteCount=size, maximumPageByteCount=min(size, 65536),
+                                 maximumPageCount=pages, maximumWorkUnitCount=2 * pages)
+    for voltage, selector, expected in [(2, 0, 1.5), (2, 71, 'nan'), (2, 72, 'infinity'), (-11, 73, '-infinity')]:
+        label = f'report-{selector}'
+        request['localUnknowns'] = [voltage, 0.5, selector]
+        src, dst = args.output / f'{label}.json', args.output / f'{label}-result.json'
+        save(src, request)
+        message = run([args.cli, 'evaluate', '--request', src, '--output', dst], args.output, label, receipts)
+        report = json.loads(dst.read_bytes())
+        require(report['succeeded'] and report['prepared']['setupOutcomes'] == ['finishRequested'], label)
+        evaluation = report['evaluation']
+        vector = next(x['value'] for x in evaluation['operatingPoint'] if x['name'] == 'vector')
+        require(vector == dict(kind='realArray', reals=[voltage - 0.5, expected]), label)
+        require('setup outcomes: finishRequested' in message, label)
+        require(evaluation['outcomes'] == (['stopRequested'] if voltage < 0 else []), label)
+        require(('; outcomes: stopRequested' in message) == (voltage < 0), label)
+    request['parameters'] = [dict(name='widths', scope='instance', value=vector)]
+    save(src := args.output / 'nonfinite-input.json', request)
+    dst = args.output / 'nonfinite-input-result.json'
+    run([args.cli, 'evaluate', '--request', src, '--output', dst], args.output, 'nonfinite-input', receipts, expected=1)
+    rejection = json.loads(dst.read_bytes())
+    require(not rejection['succeeded'] and 'evaluation' not in rejection, 'Exceptional input reached evaluation')
+
+
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=False)
     here = Path(__file__).resolve().parent
@@ -173,6 +208,7 @@ def verify(args):
             and len(reports['noise']['evaluation']['noiseParameters']) == 2, 'noise source types')
     require(all(item['operatingPointCount'] > 0 for item in checks[len(capability_points(library)) + 1:]),
             'Every family declares operating-point values')
+    check_report_edges(args, fixtures, receipts)
     summary = {'schema': 'osdi.capability-qualification.v1', 'status': 'passed', 'sourceSHA256': {name: digest(fixtures / f'{name}.va') for name in compiled},
                'compilerSHA256': digest(args.compiler), 'cliSHA256': digest(args.cli), 'oracleSHA256': digest(args.oracle),
                'manifestSHA256': digest(args.manifest), 'toolSHA256': digest(__file__),

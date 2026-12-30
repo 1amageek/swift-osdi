@@ -348,6 +348,31 @@ struct OSDICapabilityTests {
 
     // MARK: Simulation control
 
+    @Test func inputFailuresNeverInheritOutcomes() async throws {
+        try await withModel { model, _ in
+            for voltage in [11.0, -11.0] {
+                let prior = try evaluate(&model, [voltage, 0, 0])
+                #expect(!prior.outcomes.isEmpty)
+                for invalidState in [false, true] {
+                    _ = try evaluate(&model, [voltage, 0, 0])
+                    let x: [Double] = [invalidState ? 1.0 : .nan, 0, 0]
+                    let state = [invalidState ? Double.infinity : 0]
+                    do throws(OSDIError) {
+                        _ = try model.evaluate(.dc, unknowns: x.span, previousState: state.span) { _ in
+                            Issue.record("Invalid input reached the reader")
+                        }
+                        Issue.record("Invalid input was accepted")
+                    } catch {
+                        guard case .native(let issue) = error else { throw error }
+                        #expect(issue.code == 18 && issue.modelFlags == 0)
+                    }
+                }
+                let recovered = try evaluate(&model, [1, 0, 0])
+                #expect(recovered.outcomes.isEmpty && recovered.f[0] == 2)
+            }
+        }
+    }
+
     @Test func finishAndStopKeepTheResult() async throws {
         try await withModel { model, _ in
             let finish = try evaluate(&model, [11, 0, 0]), stop = try evaluate(&model, [-11, 0, 0])
@@ -426,6 +451,33 @@ struct OSDICapabilityTests {
     }
 
     // MARK: Noise and options
+
+    @Test func noiseLawValidationPrecedesEveryReader() async throws {
+        try await withModel { model, _ in
+            let noise = try OSDIEvaluationContext(mode: .noise, timeSeconds: 0, noiseFrequencyHz: 50)
+            for fault in [81.0, 82.0] {
+                try expectNative(19) {
+                    _ = try model.evaluate(noise, unknowns: [1.0, 0, fault].span, previousState: [0.0].span) { view in
+                        Issue.record("Published \(view.noiseDensities.count) densities with an invalid law")
+                    }
+                }
+                let valid = try evaluate(&model, noise, [1, 0, 0])
+                #expect(valid.noise.count == 3)
+            }
+        }
+    }
+
+    @Test func tableNoiseRequiresNoiseMode() async throws {
+        try await withModel { model, _ in
+            for mode in [OSDIEvaluationMode.dc, .ac, .transientInitialization, .transient] {
+                let context = try OSDIEvaluationContext(mode: mode, timeSeconds: 0)
+                try expectNative(24) {
+                    _ = try model.evaluate(context, unknowns: [1.0, 0, 0].span,
+                        previousState: [0.0].span) { view throws(OSDIError) in try view.noiseParameters(at: 2) }
+                }
+            }
+        }
+    }
 
     @Test func noiseParametersReproduceTheDensity() async throws {
         try await withModel { model, _ in

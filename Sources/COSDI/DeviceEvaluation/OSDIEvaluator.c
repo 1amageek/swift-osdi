@@ -31,7 +31,6 @@ struct cs_osdi_evaluator {
     int limiting_available;
     int operating_point_ready;
     int noise_ready;
-    int noise_parameters_ready;
     uint32_t jacobian_count;
     cs_osdi_jacobian_position *jacobian;
     double *jacobian_g;
@@ -452,22 +451,42 @@ int32_t cs_osdi_evaluator_noise_parameters(cs_osdi_evaluator *e, uint32_t source
         return issue(e, error, CS_OSDI_NOT_REQUESTED, "noise_parameters", "The latest evaluation was not a noise evaluation");
     if (d->noise_source_type[source] == NOISE_TYPE_TABLE)
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "noise_parameters", "A table source has no power and exponent");
-    if (!e->noise_parameters_ready) {
-        d->load_noise_params(e->instance, e->model, e->noise_powers, e->noise_exponents);
-        e->noise_parameters_ready = 1;
-    }
-    if (!isfinite(e->noise_powers[source]) || !isfinite(e->noise_exponents[source]))
-        return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "noise_parameters", "Native noise power or exponent is nonfinite");
     *power = fabs(e->noise_powers[source]); *exponent = e->noise_exponents[source];
     return 0;
 }
+
+/* A density-only consumer must see the same admission decision as a reader of every law. */
+static int32_t validate_noise_laws(cs_osdi_evaluator *e, cs_osdi_error *error) {
+    const OsdiDescriptor *d = e->descriptor;
+    uint32_t first = 0;
+    while (first < d->num_noise_src && d->noise_source_type[first] == NOISE_TYPE_TABLE) ++first;
+    if (first == d->num_noise_src) return 0;
+    size_t bytes = (size_t)d->num_noise_src * sizeof(double);
+    memset(e->noise_powers, 0, bytes);
+    memset(e->noise_exponents, 0, bytes);
+    d->load_noise_params(e->instance, e->model, e->noise_powers, e->noise_exponents);
+    int32_t status = check_callback(e, error, 0);
+    if (status) return status;
+    for (uint32_t i = first; i < d->num_noise_src; ++i) {
+        if (d->noise_source_type[i] == NOISE_TYPE_TABLE) continue;
+        if (!isfinite(e->noise_powers[i]) || !isfinite(e->noise_exponents[i]))
+            return issue(e, error, CS_OSDI_NONFINITE_OUTPUT, "noise_parameters", "Native noise power or exponent is nonfinite");
+    }
+    return 0;
+}
+
 int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_context *context,
                                  const double *active, uint64_t active_count,
                                  const double *previous, uint64_t state_count,
                                  cs_osdi_result_view *out, cs_osdi_error *error) {
     if (out) memset(out, 0, sizeof(*out));
     if (error) memset(error, 0, sizeof(*error));
-    if (e) { e->operating_point_ready = 0; e->noise_ready = 0; e->noise_parameters_ready = 0; }
+    if (e) {
+        e->model_flags = 0;
+        e->operating_point_ready = 0; e->noise_ready = 0;
+        e->diagnostic_count = 0; e->diagnostic_used = 0;
+        e->diagnostic_overflow = 0; e->logged_error = 0;
+    }
     if (!e || !out || active_count != e->active_count || state_count != e->descriptor->num_states
         || (active_count && !active) || (state_count && !previous))
         return issue(e, error, CS_OSDI_INVALID_ARGUMENT, "inputs", "Active unknown and previous-state counts must match the prepared layout");
@@ -485,7 +504,6 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
         return issue(e, error, CS_OSDI_NONFINITE_INPUT, "active_values", "Active unknown values must be finite");
     for (uint64_t i = 0; i < state_count; ++i) if (!isfinite(previous[i]))
         return issue(e, error, CS_OSDI_NONFINITE_INPUT, "previous_state", "Previous states must be finite");
-    e->model_flags = 0; e->diagnostic_count = 0; e->diagnostic_used = 0; e->diagnostic_overflow = 0; e->logged_error = 0;
     e->solve[0] = 0;
     if (active_count) memmove(e->solve + 1, active, (size_t)active_count * sizeof(double));
     if (state_count) {
@@ -554,6 +572,8 @@ int32_t cs_osdi_evaluate_context(cs_osdi_evaluator *e, const cs_osdi_evaluation_
             /* Fixed-bias source PSD is the magnitude of signed OSDI noise power. */
             e->noise_densities[i] = fabs(e->noise_densities[i]);
         }
+        status = validate_noise_laws(e, error);
+        if (status) return status;
     }
     e->operating_point_ready = context->operating_point != 0;
     e->noise_ready = context->mode == 4;
