@@ -80,3 +80,9 @@ facts and failure reports with public API and direct ABI evidence. Existing
 CLI integration evidence to be updated together.
 
 Precision requests and reports are owned by the sibling [PrecisionEvaluation](../PrecisionEvaluation/DESIGN.md) component.
+
+The terminal message for evaluation identifies setup and evaluation outcomes by
+phase. Each exceptional real operating-point array element is a lowercase string
+as defined by [OPV-3](../../../SPEC.md#preparation-and-observation-revision).
+Use a report-only representation. The request decoder and equation values retain
+their finite-number rules. Preserve ordering and verify the saved report by rereading it.

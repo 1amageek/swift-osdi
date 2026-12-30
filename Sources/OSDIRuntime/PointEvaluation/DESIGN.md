@@ -148,7 +148,7 @@ changes a value that it does not concern.
 | `limiting: .initializing`, `.enabled` | ENABLE_LIM with both limiting corrections; `.initializing` adds INIT_LIM | The library has a limit table and was loaded without limit functions |
 | `includesOperatingPoint` | CALC_OP | Reading a value without the request |
 | `isNodeset` | ANALYSIS_NODESET | Any mode except DC and transient initialization |
-| `noiseParameters(at:)` | Loads all pairs at the first read of one noise evaluation | Another mode |
+| `noiseParameters(at:)` | Reads the validated pairs of this noise evaluation | Another mode |
 
 `outcomes` states limited values, `$finish` and `$stop`. These results keep their values.
 `operatingPointValue(at:)` reads native storage on demand and returns a nonfinite value as
@@ -178,3 +178,23 @@ The prepared model retains immutable original preparation and image identity onl
 for precision snapshot admission. This cold metadata prevents combining a program
 with a different configuration/image/descriptor. Ordinary evaluate, state buffers,
 foreign storage addresses and close ordering are unchanged.
+
+## Ordered snapshot construction
+
+[PRE-1 through PRE-3](../../../SPEC.md#preparation-and-observation-revision) apply.
+A descriptor orders instance parameters first, model parameters next and operating
+points last. The catalog validates these boundaries once and retains the operating
+points and the ordered scalar-run / individual-value schedule. It owns no model
+addresses. The resolved count is parameter count plus instance parameter count.
+Each numeric batch reads both relevant scopes before proceeding to the next index.
+Single strings and arrays use immediate, checked copying. Model and instance
+values, effective flags, diagnostics, collapse maps and histories never enter the
+shared plan. No truncation or alternate evaluation follows a failed read.
+
+The native boundary borrows initialized, correctly aligned, fixed-size inline Swift
+storage solely during a synchronous call. It stores one pair of typed numeric
+records per parameter. The slice count bounds every write. The caller checks the
+status before reading, appends only the returned range, and releases storage at
+scope exit. No raw pointer escapes or participates in the catalog, no cross-thread
+sharing occurs and no heap allocation is required for transfer. The final value
+array is owned independently by each prepared model.

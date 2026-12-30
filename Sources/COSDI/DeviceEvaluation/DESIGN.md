@@ -179,3 +179,18 @@ The ordinary evaluator and its metadata path remain unchanged by S4D execution.
 and cleanup boundary; [CompilerPrecision](../CompilerPrecision/DESIGN.md) owns the
 optional program format. No child process is hidden inside ordinary evaluator
 destruction.
+
+## Prepublication checks and parameter batches
+
+Clear outcome flags before input checks. After a successful noise callback, validate
+every density first. When any analytic source exists, load the laws once into the
+already allocated buffers. Validate power and exponent for each non-table source
+before setting noise readiness. Table slots are unspecified and never consumed.
+A failed call lends no output. No extra callback occurs for other modes.
+
+The numeric batch borrows initialized, nonoverlapping caller storage. Its length
+bounds both descriptor iteration and output writes. Check the range by subtraction
+before addition. Use the original checked access routine per scope and copy only the
+declared numeric type. Return on the first failure and discard the whole batch.
+The caller owns the output lifetime, the model lease covers all native reads, and
+no address survives the call. The C descriptor and storage remain immutable in size.

@@ -448,3 +448,36 @@ A chart succeeds only at its local conditional formula contract. It does not est
 ## Complete Source Decision Cover Boundary
 
 [DecisionCover](Sources/OSDIPrecisionWorker/DecisionCover/DESIGN.md) owns finite exhaustive construction plus independent source replay checking. The separate [public runtime](Sources/OSDIRuntime/DecisionCover/DESIGN.md) exposes only checked complete trees/all terminal formula leaves over the original exact box, through protocol 4 and the existing exclusive session. Program ABI 1 and protocols 1–3 retain their exact contracts. Complete decision coverage does not establish feasible charts, circuit roots, continuity/resets, physical flow, entire history or model calibration; those upper obligations and the original source admission remain unchanged.
+
+## Preparation and observation revision
+
+[SPEC.md](SPEC.md#preparation-and-observation-revision) owns acceptance.
+The 3.0 preparation loop repeatedly allocates result storage, scans the operating-point
+suffix and crosses the ABI once per scalar. On the four real families the numeric
+scalars dominate preparation. The scope is model preparation within one loaded image.
+Keep the input reader, final receipt, staging, content checks, image isolation,
+Jacobian and precision-program binding unchanged.
+
+```text
+exact image -> lease -> setup(model, instance) -> checked native storage
+                    -> immutable per-descriptor catalog + access plan
+both -> local ordered read -> full checked Swift values -> publish model
+error -> destroy private evaluator -> release lease -> no result
+model + caller state -> clear call flags -> validate inputs -> eval -> validate all outputs
+  -> borrow view -> caller chooses history
+  -> failure before the borrow -> no result
+```
+
+| Owner | Lifetime and invariant |
+|---|---|
+| Library | Publish an immutable catalog per descriptor under the existing lock. Concurrent builders can only publish complete equivalent facts. Recheck text admission on hits. No new lock or callback under a lock. |
+| PointEvaluation | Cache the operating-point suffix and scope schedule. Reserve exactly the required number of result elements. Read ordered numeric runs in bounded chunks. Read variable-width values through the element interface so each string is copied within its borrow. |
+| COSDI | Recheck each numeric access against current model or instance storage. No address is cached. Use fixed local scratch independent of input size. A failed batch cannot publish a prefix. |
+| Model | Own its current topology, setup facts, values and state buffers. No implicit acceptance, reuse of previous values or sharing of mutable model cards. |
+| CLI | Encode exceptional numbers only in output operating-point arrays. Report preparation and evaluation outcomes separately. |
+
+Check the call-state abstraction in `Tools/OSDIVerification/Preparation` before
+implementation. Independently establish preservation of the ordered list for arbitrary
+batch partitions. Verify the concrete paths with protocol fixtures, direct native
+comparisons and the paired measurements in the performance tool. The formal model
+does not establish model physics, numeric equivalence or unbounded circuit history.

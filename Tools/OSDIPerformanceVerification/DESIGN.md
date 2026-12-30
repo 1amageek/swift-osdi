@@ -29,3 +29,14 @@ allocation must be counted too, or the measurement is refused.
 Run the measurement without other work on the host. `verify_performance.py` records the load
 average but does not judge it. Added times vary by about 10 ns between runs, so a smaller
 difference between two versions needs alternating runs of both programs.
+
+## Paired preparation measurement
+
+Use the same probe source with both SDK revisions. One process measures one model,
+starting before artifact referencing and loading. Record first makeModel, first
+evaluation, the end-to-end interval through that result and close separately.
+Then measure repeated preparations on that library with identical options and
+no cross-instance history reuse. Count allocations outside timing. Alternate
+baseline and candidate order over multiple process pairs. Report medians, spread,
+and load. A new process does not imply an empty filesystem cache. Keep correctness
+checks and the separate direct-ABI timing outside the preparation measurements.
