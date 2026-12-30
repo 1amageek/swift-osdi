@@ -13,6 +13,15 @@ from verify_families import exact, require
 MODES = {'dc': 0, 'ac': 1, 'transient': 2, 'transientInitialization': 3, 'noise': 4}
 LIMITING = {'disabled': 0, 'initializing': 1, 'enabled': 2}
 OUTCOMES = {1: 'limited', 4: 'finishRequested', 8: 'stopRequested'}
+# The values of natures.va. The direct ABI reads the same table as the SDK, so it cannot show that
+# the compiler wrote a wrong range.
+NATURE_ATTRIBUTES = {
+    'Potential': [{'name': 'abstol', 'value': {'kind': 'real', 'real': 1e-6}},
+                  {'name': 'access', 'value': {'kind': 'string', 'string': 'V'}},
+                  {'name': 'units', 'value': {'kind': 'string', 'string': 'V'}}],
+    'Flow': [{'name': 'abstol', 'value': {'kind': 'real', 'real': 1e-12}},
+             {'name': 'access', 'value': {'kind': 'string', 'string': 'I'}},
+             {'name': 'units', 'value': {'kind': 'string', 'string': 'A'}}]}
 
 
 def parameter_arguments(parameters):
@@ -76,6 +85,9 @@ def check(point, args, receipts):
             == reference['inputs'], f'{label}: inputs')
     for table in ['natures', 'disciplines']:
         require(prepared['library'][table] == reference[table], f'{label}: {table}')
+    for nature in prepared['library']['natures']:
+        names = [attribute['name'] for attribute in nature['attributes']]
+        require(len(names) == len(set(names)), f'{label}: {nature["name"]} has an attribute of another entry')
     return {'label': label, 'librarySHA256': digest(library), 'context': context, 'status': 'passed',
             'outcomes': complete['outcomes'], 'operatingPointCount': len(complete['operatingPoint']),
             'noiseParameterCount': len(complete['noiseParameters']), 'natureCount': len(prepared['library']['natures']),
@@ -98,6 +110,11 @@ def capability_points(library):
         point('delay', 1, 0.5, 'transient', 1e-9), point('finish', 2, 2), point('stop', 2, -2), point('no-request', 2, 0.5),
         point('nodeset-dc', 3, 1, nodeset=True), point('nodeset-initialization', 3, 1, 'transientInitialization', nodeset=True),
         point('no-nodeset', 3, 1), point('noise', 4, 1, 'noise', noiseFrequencyHz=5.0)]
+
+
+def nature_point(library):
+    return {'label': 'natures', 'library': library, 'descriptor': 0, 'temperature': 300, 'terminals': 2,
+            'parameters': [], 'potentials': {'a': 1, 'c': 0}, 'context': {'mode': 'dc', 'timeSeconds': 0}}
 
 
 def family_points(manifest, identifiers):
@@ -128,14 +145,16 @@ def family_points(manifest, identifiers):
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=False)
     here = Path(__file__).resolve().parent
-    source = here.parents[1] / 'Tests/OSDIEvaluationTests/Fixtures/capabilities.va'
-    receipts = []
-    snapshot, library = args.output / source.name, args.output / 'capabilities.osdi'
-    shutil.copyfile(source, snapshot)
-    run([args.compiler, '--full-residuals', '-O', '1', '--target', 'aarch64-apple-darwin', snapshot, '-o', library],
-        args.output, 'compile-capabilities', receipts)
+    fixtures = here.parents[1] / 'Tests/OSDIEvaluationTests/Fixtures'
+    receipts, compiled = [], {}
+    for name in ['capabilities', 'natures']:
+        snapshot, compiled[name] = args.output / f'{name}.va', args.output / f'{name}.osdi'
+        shutil.copyfile(fixtures / snapshot.name, snapshot)
+        run([args.compiler, '--full-residuals', '-O', '1', '--target', 'aarch64-apple-darwin', snapshot,
+             '-o', compiled[name]], args.output, f'compile-{name}', receipts)
+    library = compiled['capabilities']
     manifest = json.loads(args.manifest.read_bytes())
-    points = capability_points(library) + family_points(manifest, args.library_ids)
+    points = [*capability_points(library), nature_point(compiled['natures']), *family_points(manifest, args.library_ids)]
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         checks = list(pool.map(lambda point: check(point, args, receipts), points))
     # The comparison alone would pass if neither side exercised a capability.
@@ -145,14 +164,16 @@ def verify(args):
                             ('stop', ['stopRequested']), ('no-request', [])]:
         require(outcomes[label] == expected, f'{label}: {outcomes[label]}')
     reports = {name: json.loads((args.output / f'{name}-report.json').read_bytes())
-               for name in ['nodeset-dc', 'no-nodeset', 'delay', 'noise']}
+               for name in ['nodeset-dc', 'no-nodeset', 'delay', 'noise', 'natures']}
+    observed = {nature['name']: nature['attributes'] for nature in reports['natures']['prepared']['library']['natures']}
+    require(observed == NATURE_ATTRIBUTES, f'natures: {observed}')
     require(reports['nodeset-dc']['evaluation']['f'][0] == 2 * reports['no-nodeset']['evaluation']['f'][0], 'nodeset')
     require(len(reports['delay']['evaluation']['complete']['delays']) == 1, 'delay')
     require([source['kind'] for source in reports['noise']['prepared']['noiseSources']].count(2) == 1
             and len(reports['noise']['evaluation']['complete']['noiseParameters']) == 2, 'noise source types')
-    require(all(item['operatingPointCount'] > 0 for item in checks[len(capability_points(library)):]),
+    require(all(item['operatingPointCount'] > 0 for item in checks[len(capability_points(library)) + 1:]),
             'Every family declares operating-point values')
-    summary = {'schema': 'osdi.capability-qualification.v1', 'status': 'passed', 'sourceSHA256': digest(source),
+    summary = {'schema': 'osdi.capability-qualification.v1', 'status': 'passed', 'sourceSHA256': {name: digest(fixtures / f'{name}.va') for name in compiled},
                'compilerSHA256': digest(args.compiler), 'cliSHA256': digest(args.cli), 'oracleSHA256': digest(args.oracle),
                'manifestSHA256': digest(args.manifest), 'toolSHA256': digest(__file__),
                'requiredLibraryIDs': sorted(args.library_ids), 'checks': checks, 'commands': receipts}

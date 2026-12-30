@@ -1,9 +1,9 @@
 {
   "schema": "osdi.compiler-verification-fixture-capture.v1",
-  "capturedOn": "2026-10-18",
+  "capturedOn": "2026-12-30",
   "source": {
     "repository": "https://github.com/1amageek/swift-openvaf.git",
-    "commit": "174310120990a492be23407a6e310848c1177290",
+    "commit": "f55798ca6e17adca800b724050ac4ebe9a944b2a",
     "directory": "Tools/OpenVAFCompilerProfile",
     "authority": "The original producer at this exact commit; this capture does not assert that the commit is remotely published."
   },
@@ -15,9 +15,9 @@
   "files": [
     {
       "sourcePath": "Tools/OpenVAFCompilerProfile/build.py",
-      "sourceSHA256": "1a74a80366b65317b0efae312193e9323f4cbe1adc6fe88ab63aa219275e7b4d",
+      "sourceSHA256": "fb6db35b9c67208319706e8c264c942c1173ab6a8ee24a64cc1959fc4036c5d0",
       "capturedPath": "build.py",
-      "capturedSHA256": "1a74a80366b65317b0efae312193e9323f4cbe1adc6fe88ab63aa219275e7b4d",
+      "capturedSHA256": "fb6db35b9c67208319706e8c264c942c1173ab6a8ee24a64cc1959fc4036c5d0",
       "adaptations": []
     },
     {
@@ -29,9 +29,9 @@
     },
     {
       "sourcePath": "Tools/OpenVAFCompilerProfile/Source.json",
-      "sourceSHA256": "0c4bfc5d971d8c268e1310bd88169e46e4f70b8fc5f1bb8ba4f292c4c8893d02",
+      "sourceSHA256": "495a8774ef1ecdd996f55727d3293c4675d25709990471e72ca85ca14ca5d71f",
       "capturedPath": "Source.json",
-      "capturedSHA256": "4488f187ec623ff54b45d9a68f61e22564ccd50bb0b75a77cc6cb63f89fe9854",
+      "capturedSHA256": "7e840dcc3463b9e6741229fa2c4231ad01a4eb471521f7de3db92552ae3d8f55",
       "adaptations": [
         {
           "field": "precision.programHeader.path",
@@ -50,9 +50,9 @@
     },
     {
       "sourcePath": "Tools/OpenVAFCompilerProfile/full-residuals.patch",
-      "sourceSHA256": "543243ca7cae5357d62108d0c34d3d0d3e5b7e635fe5125ca38fbd444acc2eb3",
+      "sourceSHA256": "e4ab5d9d4fd4608c53f9f06a498630101b2876b209972e32b6df833f6925b316",
       "capturedPath": "full-residuals.patch",
-      "capturedSHA256": "543243ca7cae5357d62108d0c34d3d0d3e5b7e635fe5125ca38fbd444acc2eb3",
+      "capturedSHA256": "e4ab5d9d4fd4608c53f9f06a498630101b2876b209972e32b6df833f6925b316",
       "adaptations": []
     }
   ],
@@ -62,5 +62,9 @@
     "capturedIn": "NOTICE",
     "licenseName": "OpenVAFSupport Attribution License 1.0"
   },
-  "evidenceBoundary": "Source capture and provenance only. No compiler build, model generation, test, or qualification execution is claimed; prior receipts do not establish execution of the adapted profile."
+  "evidenceBoundary": "Source capture and provenance only. No compiler build, model generation, test, or qualification execution is claimed; prior receipts do not establish execution of the adapted profile.",
+  "previousCapture": {
+    "commit": "174310120990a492be23407a6e310848c1177290",
+    "capturedOn": "2026-10-18"
+  }
 }

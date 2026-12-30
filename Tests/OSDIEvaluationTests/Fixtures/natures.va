@@ -1,0 +1,9 @@
+// Each nature has known attributes. The first attribute of the next entry must not appear in it.
+nature Potential; abstol = 1e-6; access = V; units = "V"; endnature
+nature Flow; abstol = 1e-12; access = I; units = "A"; endnature
+discipline conserved; potential Potential; flow Flow; enddiscipline
+
+module conductance(a, c);
+    inout a, c; conserved a, c;
+    analog I(a, c) <+ V(a, c);
+endmodule

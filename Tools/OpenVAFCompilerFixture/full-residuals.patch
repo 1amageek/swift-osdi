@@ -373,6 +373,52 @@ index 7cf7514..dfcbc24 100644
      unknown: SimUnknownKind,
      residual_nature_kind: ResidualNatureKind,
      db: &CompilationDB,
+diff --git a/openvaf/osdi/src/ndatable.rs b/openvaf/osdi/src/ndatable.rs
+index 5f6f967..4e881af 100644
+--- a/openvaf/osdi/src/ndatable.rs
++++ b/openvaf/osdi/src/ndatable.rs
+@@ -140,7 +140,7 @@ pub fn nda_arrays(
+                 attr_vec.push(osdi_attr);
+             }
+         }
+-        let i2 = attr_vec.len() + 1;
++        let i2 = attr_vec.len();
+         let (pt, pi) = resolve_nature_ref(nature.parent.as_ref(), &nda_table);
+         // Parent type is always a nature for ddt and idt
+         let (dt, dni) = resolve_nature_ref(nature.ddt_nature.as_ref().map(|(x, _)| x), &nda_table);
+@@ -226,3 +226,32 @@ pub fn nda_arrays(
+     }
+     (nature_vec, discipline_vec, attr_vec)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The last nature ends the table, because the discipline has no attributes.
++    #[test]
++    fn nature_ranges_hold_exactly_their_own_attributes() {
++        let db = CompilationDB::new_virtual(
++            r#"
++            nature Volt; abstol = 1e-6; access = V; units = "V"; endnature
++            nature Amp; abstol = 1e-12; access = I; units = "A"; endnature
++            discipline empty; enddiscipline
++            module m(inout p); empty p; endmodule
++            "#,
++        )
++        .unwrap();
++        let (natures, disciplines, attributes) = nda_arrays(&db, &mut Rodeo::new());
++        let ranges: Vec<_> = natures
++            .iter()
++            .map(|nature| (nature.name.as_str(), nature.attr_start, nature.num_attr))
++            .collect();
++        assert_eq!(ranges, [("Volt", 0, 3), ("Amp", 3, 3)]);
++        let names: Vec<_> = attributes.iter().map(|attribute| attribute.name.as_str()).collect();
++        assert_eq!(names, ["abstol", "access", "units", "abstol", "access", "units"]);
++        assert_eq!(disciplines.len(), 1);
++        assert_eq!(disciplines[0].attr_start as usize, attributes.len());
++    }
++}
 diff --git a/openvaf/osdi/src/precision.rs b/openvaf/osdi/src/precision.rs
 new file mode 100644
 index 0000000..47c0532

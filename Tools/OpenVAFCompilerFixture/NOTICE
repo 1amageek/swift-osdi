@@ -2,14 +2,14 @@ OpenVAF Compiler Verification Fixture
 
 This verification-only capture comes from:
   Repository: https://github.com/1amageek/swift-openvaf.git
-  Commit: 174310120990a492be23407a6e310848c1177290
+  Commit: f55798ca6e17adca800b724050ac4ebe9a944b2a
   Directory: Tools/OpenVAFCompilerProfile
 
 The original producer remains the source authority. PROVENANCE.json records
 original and captured file hashes. This capture does not assert remote
 publication of the original commit or execution of the captured producer.
 
-Changed-source notice (2026-10-18, 1amageek): Source.json changes only
+Changed-source notice (2026-12-30, 1amageek): Source.json changes only
 precision.programHeader.path from
 ../../../swift-osdi/Sources/COSDI/include/OSDICompilerPrecision.h to
 ../../Sources/COSDI/include/OSDICompilerPrecision.h for independent checkout
@@ -24,11 +24,12 @@ GPL-3.0. The GNU GPL version 3 text and upstream copyright notice are retained i
 ../../ThirdParty/OpenVAF-Reloaded/Source.json. Those terms remain applicable to
 upstream-derived patch material; the support license below does not replace them.
 
-The patch adds opt-in full-residual and source-precision compiler profiles and
-associated regressions. These changes originate from 1amageek's swift-openvaf
+The patch adds opt-in full-residual and source-precision compiler profiles, corrects
+the nature attribute counts, and adds associated regressions. These changes originate from 1amageek's swift-openvaf
 commits a3e4135cfa6733f006bdea2d999aa6763f325118 (2026-10-17),
-bd45cf6bc9350343d80b03f1b946543ec71c830b (2026-10-18), and
-174310120990a492be23407a6e310848c1177290 (2026-10-18). No upstream compiler,
+bd45cf6bc9350343d80b03f1b946543ec71c830b (2026-10-18),
+174310120990a492be23407a6e310848c1177290 (2026-10-18), and
+f55798ca6e17adca800b724050ac4ebe9a944b2a (2026-12-30). No upstream compiler,
 third-party model source or generated model binary is included in this capture.
 
 Original support attribution and license

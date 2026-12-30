@@ -70,8 +70,10 @@ even for zero-length arrays. Parameter names contain num_alias plus one entries.
 
 The nature, discipline and attribute tables are optional and belong to the metadata budget.
 Every reference between them and from a node must name an existing entry or the sentinel.
-The pinned compiler declares one attribute too many for each nature, so the ranges of two
-natures can overlap by one entry; only the end of the table bounds a range.
+The unpatched upstream compiler declares one attribute too many for each nature, so the
+ranges of two natures can overlap by one entry; only the end of the table bounds a range.
+The library does not say which compiler wrote it, so the runtime does not change a count.
+The [compiler fixture](../../../Tools/OpenVAFCompilerFixture/DESIGN.md) corrects the cause.
 
 The limit table is the one exported table that a caller fills. `cs_osdi_open` receives the
 functions, compares names and argument counts, and refuses a missing function by name. One

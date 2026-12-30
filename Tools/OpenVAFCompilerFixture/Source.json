@@ -6,7 +6,7 @@
   },
   "patch": {
     "path": "full-residuals.patch",
-    "sha256": "543243ca7cae5357d62108d0c34d3d0d3e5b7e635fe5125ca38fbd444acc2eb3"
+    "sha256": "e4ab5d9d4fd4608c53f9f06a498630101b2876b209972e32b6df833f6925b316"
   },
   "profile": {
     "argument": "--full-residuals",
@@ -25,6 +25,11 @@
     "testFilter": "topology::test::full_residuals_preserve_internal_small_signal_contributions",
     "cliSmokeArgument": "--full-residuals"
   },
+  "natureRegression": {
+    "package": "osdi",
+    "testFilter": "ndatable::tests::nature_ranges_hold_exactly_their_own_attributes",
+    "features": "llvm22"
+  },
   "precision": {
     "argument": "--precision-v1",
     "semanticProfile": {
@@ -33,7 +38,7 @@
     },
     "programHeader": {
       "path": "../../Sources/COSDI/include/OSDICompilerPrecision.h",
-      "sha256": "ece6c3690485f8fa103651f99522f8b6a512dc42142149a32356fcfcd54ad92d"
+      "sha256": "7b0f2c9e124a7702fece876f353ac0a12b2f4b015ea9b1b24f0760aae7cac5f1"
     },
     "regression": {
       "package": "sim_back",

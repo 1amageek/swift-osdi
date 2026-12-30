@@ -155,7 +155,8 @@ def main():
         diff = subprocess.check_output(['git','diff','--binary','--no-ext-diff'], cwd=source)
         if not diff:
             subprocess.run(['git','apply','--check',str(patch_path)],cwd=source,check=True,timeout=30)
-            subprocess.run(['git','apply',str(patch_path)],cwd=source,check=True,timeout=30)
+            # Without intent-to-add, git diff omits the files that the patch creates.
+            subprocess.run(['git','apply','--intent-to-add',str(patch_path)],cwd=source,check=True,timeout=30)
             diff = subprocess.check_output(['git','diff','--binary','--no-ext-diff'],cwd=source)
         require(diff == patch_path.read_bytes(), 'Checkout changes differ from the exact tracked patch')
         require(not observe(['git','ls-files','--others','--exclude-standard'],source), 'Unexpected untracked source files')
@@ -230,6 +231,14 @@ def main():
         test_log = Path(test['stdout']).read_text()
         counts = [int(n) for n in re.findall(r'test result: ok\. (\d+) passed;',test_log)]
         require(counts and sum(counts)>0, 'Focused upstream regression executed no tests')
+        if 'natureRegression' in profile:
+            regression=profile['natureRegression']
+            test=bounded(['cargo','test','--release','-p',regression['package'],'--features',regression['features'],
+                          '--lib',regression['testFilter'],'--locked'],source,environment,output,'nature-test',args.test_timeout_seconds,minimum_free)
+            receipt['results'].append(test)
+            require(test['exitCode']==0 and test['refusal'] is None,'Nature attribute regression failed')
+            counts=[int(n) for n in re.findall(r'test result: ok\. (\d+) passed;',Path(test['stdout']).read_text())]
+            require(counts and sum(counts)>0,'Nature attribute regression executed no tests')
         if 'precision' in profile:
             regression=profile['precision']['regression']
             test=bounded(['cargo','test','--release','-p',regression['package'],regression['testFilter'],'--locked'],source,environment,output,'precision-tests',args.test_timeout_seconds,minimum_free)

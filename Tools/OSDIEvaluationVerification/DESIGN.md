@@ -107,6 +107,10 @@ noise points of the selected families. The oracle has its own `pnjlim`-compatibl
 and never links COSDI. Both sides call the same model code, so this establishes the ABI
 consumer and not the physics.
 
+The oracle reads the same attribute ranges as the SDK, so agreement cannot show that the
+compiler wrote them correctly. The tool therefore also compares the natures of `natures.va`
+with the values in that source, and refuses a nature that has one attribute name twice.
+
 ## Release Gate
 
 `release_gate.py` decides whether the current commit satisfies the actual-model conditions

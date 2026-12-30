@@ -62,3 +62,4 @@ variants give a negative delay, request a finish during setup, or put a nonfinit
 one selected position of a nine-entry Jacobian. It is the only evidence for array
 parameters, because the pinned compiler rejects them.
 `capabilities.va` has five small models for the same items as the compiler generates them.
+`natures.va` declares natures with known attributes, to show what the compiler writes.

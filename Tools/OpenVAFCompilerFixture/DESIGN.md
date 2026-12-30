@@ -4,7 +4,7 @@
 
 Parent: [swift-osdi](../../DESIGN.md). This verification-only directory captures
 the external compiler producer from swift-openvaf commit
-`174310120990a492be23407a6e310848c1177290`. It has no children. The original
+`f55798ca6e17adca800b724050ac4ebe9a944b2a`. It has no children. The original
 `Tools/OpenVAFCompilerProfile` at that commit remains the source authority; this
 directory is an immutable capture for reproducing swift-osdi qualification inputs.
 
@@ -21,7 +21,7 @@ not invoke it. The caller explicitly prepares and invokes the external compiler.
 |---|---|---|---|---|
 | [swift-osdi](../../DESIGN.md) | parent | Qualification scope | Verification input capture | No product compiler dependency |
 | [CompilerPrecision](../../Sources/COSDI/CompilerPrecision/DESIGN.md) | coordinates with | Versioned program header | Compiler/runtime schema boundary | Exact header digest must match |
-| [Original producer](https://github.com/1amageek/swift-openvaf/tree/174310120990a492be23407a6e310848c1177290/Tools/OpenVAFCompilerProfile) | source authority | Captured producer bytes | Original local commit identity | The capture does not assert remote availability |
+| [Original producer](https://github.com/1amageek/swift-openvaf/tree/f55798ca6e17adca800b724050ac4ebe9a944b2a/Tools/OpenVAFCompilerProfile) | source authority | Captured producer bytes | Original local commit identity | The capture does not assert remote availability |
 
 ## Architecture
 
@@ -56,6 +56,10 @@ ownership; it is not a source-only producer check. The retained inspector loads
 only a caller-supplied trusted model image after checking its digest.
 
 ## Failure, Concurrency, and Constraints
+
+The patch corrects the nature attribute counts of the upstream revision, so models of this
+producer list exactly the attributes of each nature. Models of the unpatched revision or of
+an earlier capture still list one more.
 
 Preparation requires Rust 1.92.0 and LLVM 22.1.8 as checked by the original driver.
 Source/patch/header mismatch, failed regressions, timeouts and insufficient free

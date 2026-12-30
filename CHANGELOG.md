@@ -10,6 +10,9 @@
 - Add real, integer and string array parameters.
 - Add delays. A model with `absdelay` needs `suppliesDelayHistory`.
 - Add natures, disciplines, model inputs, constant Jacobian entries and noise parameters.
+- Correct the nature attribute counts in the compiler patch of `Tools/OpenVAFCompilerFixture`.
+  Models of the unpatched compiler show one attribute of the next entry in each nature, and
+  the SDK refuses such a model if the last count passes the end of the table.
 - **Breaking:** `$finish`, `$stop` and limited values are outcomes of a successful
   evaluation. They were failures.
 - Add the CLI request schema 3. Schemas 1 and 2 stay valid.
