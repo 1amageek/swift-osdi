@@ -97,11 +97,10 @@ struct OSDICapabilityTests {
             let x = [0.5, 0.1, 0.3], previous = [0.0], before = try evaluate(&model, x)
             var isUnchanged = false
             do throws(OSDIError) {
-                try model.evaluate(.dc, unknowns: x.span, previousState: previous.span) { view throws(OSDIError) in
-                    _ = try view.delay(at: 1)
-                }
+                // The evaluation itself never throws this error.
+                try model.evaluate(.dc, unknowns: x.span, previousState: previous.span) { _ throws(OSDIError) in throw .cancelled }
                 Issue.record("The error of the reader was lost")
-            } catch { if case .invalidRange = error { isUnchanged = true } }
+            } catch { if case .cancelled = error { isUnchanged = true } }
             #expect(isUnchanged)
             #expect(try evaluate(&model, x) == before)
         }
