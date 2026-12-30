@@ -1,0 +1,33 @@
+{
+  "originHash" : "f42ae95a68c9ba5d7b6373ae42aa5e79cadee44d468cace93a59bad2d33bdd5e",
+  "pins" : [
+    {
+      "identity" : "circuitefoundation",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/1amageek/CircuiteFoundation.git",
+      "state" : {
+        "revision" : "7b5ab9cfcd89eccd04e98fb8355bd8ed4d5596c3",
+        "version" : "26.1021.1"
+      }
+    },
+    {
+      "identity" : "swift-asn1",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-asn1.git",
+      "state" : {
+        "revision" : "298eca20ac3bff311aea140d21ee221f1cc04460",
+        "version" : "1.8.1"
+      }
+    },
+    {
+      "identity" : "swift-crypto",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-crypto.git",
+      "state" : {
+        "revision" : "47d3869a7291f085c1fb9fb1e6d3b97a793f45c6",
+        "version" : "4.5.1"
+      }
+    }
+  ],
+  "version" : 3
+}

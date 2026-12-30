@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Decide from actual compiled models whether the current commit can be released.
+
+The gate builds every program itself from the clean commit and runs every check itself. It accepts
+no earlier receipt, so a result of another commit or program cannot pass."""
+from argparse import ArgumentParser
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import json
+import re
+import subprocess
+import sys
+
+from build import digest, save
+from verify_families import require
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / 'Tools'
+FAMILIES = ['bsim', 'cmg', 'img', 'soi101']
+
+
+def command(label, arguments, output, seconds, cwd=ROOT):
+    """Run one command, keep its complete output, and fail the gate if it fails."""
+    with open(output / f'{label}.log', 'w') as log:
+        code = subprocess.run([str(item) for item in arguments], stdout=log, stderr=subprocess.STDOUT,
+                              cwd=cwd, timeout=seconds).returncode
+    require(code == 0, f'{label} failed with status {code}: {output / label}.log')
+
+
+def text(*arguments):
+    return subprocess.run(arguments, check=True, capture_output=True, text=True, cwd=ROOT, timeout=60).stdout
+
+
+def clean_commit():
+    changes = text('git', 'status', '--porcelain')
+    require(not changes, f'The checkout has changes:\n{changes}')
+    return text('git', 'rev-parse', 'HEAD').strip()
+
+
+def check_symbols(libraries):
+    """Every OSDI symbol that a real model exports must have a class in the coverage table."""
+    table = json.loads((ROOT / 'Sources/COSDI/ABI/Coverage.json').read_text())
+    known = {entry['item'].removeprefix('symbol ') for entry in table if entry['item'].startswith('symbol ')}
+    exported = {}
+    for identifier, fact in libraries.items():
+        names = re.findall(r' _(osdi\w*)$', text('nm', '-gU', fact['path']), re.MULTILINE | re.IGNORECASE)
+        require(names, f'{identifier}: no OSDI symbol was found')
+        require(set(names) <= known, f'{identifier}: unclassified symbols {sorted(set(names) - known)}')
+        exported[identifier] = sorted(set(names))
+    return exported
+
+
+def main(args):
+    commit = clean_commit()
+    args.output.mkdir(parents=True, exist_ok=False)
+    manifest = json.loads(args.manifest.read_text())
+    libraries = {item['id']: item for item in manifest['libraries'] if item['id'] in FAMILIES}
+    require(set(libraries) == set(FAMILIES), 'The manifest lacks a required family')
+    for identifier, fact in libraries.items():
+        require(digest(fact['path']) == fact['sha256'], f'{identifier}: artifact identity mismatch')
+    symbols = check_symbols(libraries)
+
+    cli_build, probe_build = args.scratch / 'cli', args.scratch / 'probe'
+    oracle = args.output / 'oracle'
+    command('build-cli', [args.swift, 'build', '-c', 'release', '--product', 'osdi', '--scratch-path', cli_build],
+            args.output, 1_200)
+    command('build-probe', [args.swift, 'build', '-c', 'release', '--scratch-path', probe_build],
+            args.output, 1_200, TOOLS / 'OSDIPerformanceVerification')
+    command('build-oracle', ['/usr/bin/clang', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                             TOOLS / 'OSDIEvaluationVerification/oracle.c', '-o', oracle], args.output, 60)
+    cli, probe = args.output / 'osdi', args.output / 'PerformanceProbe'
+    for destination, build, package in [(cli, cli_build, ROOT), (probe, probe_build, TOOLS / 'OSDIPerformanceVerification')]:
+        directory = subprocess.run([str(args.swift), 'build', '-c', 'release', '--scratch-path', str(build), '--show-bin-path'],
+                                   check=True, capture_output=True, text=True, cwd=package, timeout=120).stdout.strip()
+        # The checks run exactly the copied programs, whose digests the receipt records.
+        destination.write_bytes((Path(directory) / destination.name).read_bytes())
+        destination.chmod(0o755)
+
+    shared = ['--manifest', args.manifest, '--cli', cli, '--oracle', oracle]
+    checks = {f'families-{identifier}': [TOOLS / 'OSDIEvaluationVerification/verify_families.py', *shared,
+                                         '--library-ids', identifier] for identifier in FAMILIES}
+    checks['capabilities'] = [TOOLS / 'OSDIEvaluationVerification/verify_capabilities.py', *shared,
+                              '--compiler', args.compiler, '--library-ids', *FAMILIES]
+    checks['performance'] = [TOOLS / 'OSDIPerformanceVerification/verify_performance.py', '--manifest', args.manifest,
+                             '--probe', probe, '--library-ids', *FAMILIES]
+
+    def check(label):
+        command(label, [sys.executable, *checks[label], '--output', args.output / label], args.output, 900)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(check, [label for label in checks if label != 'performance']))
+    check('performance')  # Other work would disturb the measurement.
+
+    results = {}
+    for label in checks:
+        receipt = args.output / label / 'verification.json'
+        value = json.loads(receipt.read_text())
+        require(value['status'] == 'passed', f'{label}: status {value["status"]}')
+        require(value.get('rejectedRawNoiseCount', 0) == 0, f'{label}: a model gave nonfinite noise')
+        results[label] = {'receiptSHA256': digest(receipt), 'schema': value['schema']}
+    performance = json.loads((args.output / 'performance/verification.json').read_text())
+    require(clean_commit() == commit, 'The commit changed while the gate ran')
+    save(args.output / 'release-gate.json', {
+        'schema': 'osdi.release-gate.v1', 'status': 'passed', 'sourceCommit': commit,
+        'swiftVersion': subprocess.run([str(args.swift), '--version'], check=True, capture_output=True, text=True,
+                                       timeout=60).stdout.strip().splitlines()[0],
+        'compilerSHA256': digest(args.compiler), 'manifestSHA256': digest(args.manifest),
+        'cliSHA256': digest(cli), 'oracleSHA256': digest(oracle), 'probeSHA256': digest(probe),
+        'toolSHA256': digest(__file__), 'models': {name: fact['sha256'] for name, fact in libraries.items()},
+        'exportedSymbols': symbols, 'checks': results,
+        'addedNanoseconds': {item['id']: item['medianAddedNanoseconds'] for item in performance['families']},
+        'scope': 'Actual-model checks of this commit on this host. Swift tests, sanitizers and the consumer check are separate conditions.'})
+    print(json.dumps({'status': 'passed', 'sourceCommit': commit, 'receipt': str(args.output / 'release-gate.json')}))
+
+
+if __name__ == '__main__':
+    parser = ArgumentParser(description=__doc__)
+    for name, purpose in [('--manifest', 'the manifest of the four compiled families'),
+                          ('--compiler', 'the pinned OpenVAF-Reloaded program'), ('--swift', 'the pinned Swift program'),
+                          ('--scratch', 'the directory for reusable builds'), ('--output', 'a new directory for the evidence')]:
+        parser.add_argument(name, type=lambda value: Path(value).resolve(), required=True, help=purpose)
+    main(parser.parse_args())
