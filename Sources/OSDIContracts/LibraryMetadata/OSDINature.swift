@@ -7,7 +7,10 @@ public struct OSDINature: Sendable, Equatable {
     public let derivativeNatureIndex: Int?
     /// The index of the nature of the time integral.
     public let integralNatureIndex: Int?
-    /// The attributes that the library lists for this nature.
+    /// The attributes that the library lists for this nature, in its order.
+    ///
+    /// If a name occurs twice, the first entry belongs to this nature. OpenVAF-Reloaded
+    /// `fdf2522` declares one attribute too many, which is the first one of the next entry.
     public let attributes: [OSDIAttribute]
 
     /// Creates the description of a nature.

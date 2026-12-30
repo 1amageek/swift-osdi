@@ -97,6 +97,65 @@ static void value(void *pointer,uint32_t type) {
     else if(type==PARA_TY_STR) { printf("{\"kind\":\"string\",\"string\":");string(*(char **)pointer);putchar('}'); }
     else fail("unsupported parameter scalar type");
 }
+/* Operating-point values can be nonfinite, because no circuit equation uses them. */
+static void observation(void *pointer,uint32_t type) {
+    if(pointer && type==PARA_TY_REAL && !isfinite(*(double *)pointer)) {
+        double observed=*(double *)pointer;
+        printf("{\"kind\":\"real\",\"nonfinite\":");
+        string(isnan(observed)?"nan":(observed>0?"infinity":"-infinity"));putchar('}');
+    } else value(pointer,type);
+}
+/* SPICE3F5 DEVpnjlim, written apart from the SDK so that the comparison is independent. */
+static double limit_junction(bool initialize,bool *changed,double vnew,double vold,double vt,double vcrit) {
+    *changed=true;
+    if(initialize)return vcrit;
+    if(vnew<=vcrit||fabs(vnew-vold)<=vt+vt) { *changed=false;return vnew; }
+    if(vold<=0)return vt*log(vnew/vt);
+    double arg=1+(vnew-vold)/vt;
+    return arg>0?vold+vt*log(arg):vcrit;
+}
+static void attributes(OsdiAttribute *table,uint32_t start,uint32_t count) {
+    putchar('[');
+    for(uint32_t index=start;index<start+count;++index) {
+        if(index!=start)putchar(',');
+        printf("{\"name\":");string(table[index].name);printf(",\"value\":");
+        uint32_t type=table[index].value_type;
+        value(&table[index].value,type==ATTR_TYPE_STR?PARA_TY_STR:(type==ATTR_TYPE_INT?PARA_TY_INT:PARA_TY_REAL));putchar('}');
+    }
+    putchar(']');
+}
+static void optional_index(const char *name,uint32_t index) { if(index!=UINT32_MAX)printf(",\"%s\":%u",name,index); }
+static void descriptions(void *library) {
+    uint32_t *nature_count=dlsym(library,"OSDI_NATURES_LEN"),*discipline_count=dlsym(library,"OSDI_DISCIPLINES_LEN");
+    OsdiNature *natures=dlsym(library,"OSDI_NATURES");OsdiDiscipline *disciplines=dlsym(library,"OSDI_DISCIPLINES");
+    OsdiAttribute *table=dlsym(library,"OSDI_ATTRIBUTES");
+    printf(",\"natures\":[");
+    for(uint32_t index=0;natures&&index<*nature_count;++index) {
+        OsdiNature *item=natures+index;if(index)putchar(',');
+        printf("{\"name\":");string(item->name);printf(",\"parentKind\":%u,\"parentIndex\":%u",item->parent_type,item->parent);
+        optional_index("derivativeNatureIndex",item->ddt);optional_index("integralNatureIndex",item->idt);
+        printf(",\"attributes\":");attributes(table,item->attr_start,item->num_attr);putchar('}');
+    }
+    printf("],\"disciplines\":[");
+    for(uint32_t index=0;disciplines&&index<*discipline_count;++index) {
+        OsdiDiscipline *item=disciplines+index;uint32_t start=item->attr_start;if(index)putchar(',');
+        printf("{\"name\":");string(item->name);
+        optional_index("flowNatureIndex",item->flow);optional_index("potentialNatureIndex",item->potential);
+        printf(",\"domain\":%u,\"flowAttributes\":",item->domain);attributes(table,start,item->num_flow_attr);start+=item->num_flow_attr;
+        printf(",\"potentialAttributes\":");attributes(table,start,item->num_potential_attr);start+=item->num_potential_attr;
+        printf(",\"userAttributes\":");attributes(table,start,item->num_user_attr);putchar('}');
+    }
+    putchar(']');
+}
+static void corrections(const char *name,OsdiDescriptor *d,void *instance,bool resistive) {
+    printf(",\"%s\":[",name);
+    for(uint32_t index=0;index<d->num_nodes;++index) {
+        uint32_t offset=resistive?d->nodes[index].resist_limit_rhs_off:d->nodes[index].react_limit_rhs_off;
+        if(index)putchar(',');
+        real(offset==UINT32_MAX?0:*(double *)checked(instance,d->instance_size,offset,sizeof(double)));
+    }
+    putchar(']');
+}
 int main(int argc,char **argv) {
     if(argc<5)fail("usage: oracle library descriptorIndex kelvin ports [p:m|i:r|i|s:name=value] [v:node=value] [r:name]");
     double selected=number(argv[2]),temperature=number(argv[3]),ports=number(argv[4]);
@@ -108,7 +167,7 @@ int main(int argc,char **argv) {
     unsigned char *descriptors=dlsym(library,"OSDI_DESCRIPTORS");
     if(!major||!minor||!count||!stride||!descriptors||*major!=0||*minor!=4||*stride<sizeof(OsdiDescriptor)||selected>=*count)fail("unsupported oracle ABI");
     OsdiDescriptor *d=(OsdiDescriptor *)(descriptors+(uint32_t)selected*(size_t)*stride);
-    if(d->num_nodes==0||d->num_nodes>64||d->num_states>64||ports>d->num_terminals||d->num_params>8192||d->absdelay_count)fail("oracle bounds exceeded");
+    if(d->num_nodes==0||d->num_nodes>64||d->num_states>64||ports>d->num_terminals||d->num_params>8192)fail("oracle bounds exceeded");
     void (**logger)(void *,const char *,uint32_t)=dlsym(library,"osdi_log");
     if(logger)*logger=log_message;
     uint32_t n=d->num_nodes;
@@ -117,6 +176,8 @@ int main(int argc,char **argv) {
     bool *given=allocate((size_t)d->num_params*2,sizeof(bool));
     bool *probed=allocate(d->num_params,sizeof(bool));
     char **owned=allocate((size_t)argc,sizeof(char *));uint32_t owned_count=0;
+    /* With e:complete, eval outcomes are observations and the optional capabilities are reported. */
+    bool complete=false;uint32_t limiting=0;bool nodeset=false;double *accepted=allocate(d->num_states,sizeof(double));
     uint32_t mode=0;double abstime=0,frequency=0;
     for(int argument=5;argument<argc;++argument) {
         char *assignment=strdup(argv[argument]);if(!assignment)fail("allocation failed");
@@ -124,6 +185,13 @@ int main(int argc,char **argv) {
         if(!strncmp(assignment,"r:",2)) { probed[parameter(d,assignment+2)]=true;continue; }
         char *equal=strchr(assignment,'=');if(!equal)fail("missing assignment value");*equal=0;
         if(!strcmp(assignment,"e:mode")) { double v=number(equal+1);if(v<0||v>4||v!=floor(v))fail("invalid mode");mode=(uint32_t)v;continue; }
+        if(!strcmp(assignment,"e:complete")) { complete=number(equal+1)!=0;continue; }
+        if(!strcmp(assignment,"e:limiting")) { limiting=(uint32_t)number(equal+1);if(limiting>2)fail("invalid limiting");continue; }
+        if(!strcmp(assignment,"e:nodeset")) { nodeset=number(equal+1)!=0;continue; }
+        if(!strncmp(assignment,"s:",2)) {
+            double index=number(assignment+2);if(index<0||index>=d->num_states||index!=floor(index))fail("invalid state");
+            accepted[(uint32_t)index]=number(equal+1);continue;
+        }
         if(!strcmp(assignment,"e:time")) { abstime=number(equal+1);continue; }
         if(!strcmp(assignment,"e:frequency")) { frequency=number(equal+1);continue; }
         if(!strncmp(assignment,"v:",2)) {
@@ -151,6 +219,12 @@ int main(int argc,char **argv) {
             if(integer<INT32_MIN||integer>INT32_MAX||integer!=floor(integer))fail("invalid int32");
             *(int32_t *)destination=(int32_t)integer;
         } else *(char **)destination=equal+1;
+    }
+    if(d->absdelay_count&&!complete)fail("oracle bounds exceeded");
+    uint32_t *limit_count=dlsym(library,"OSDI_LIM_TABLE_LEN");OsdiLimFunction *limits=dlsym(library,"OSDI_LIM_TABLE");
+    for(uint32_t index=0;limiting&&limits&&index<*limit_count;++index) {
+        if(strcmp(limits[index].name,"pnjlim")||limits[index].num_args!=2)fail("oracle has no such limit function");
+        limits[index].func_ptr=(void *)limit_junction;
     }
     char *names[]={"gmin",NULL},*strings[]={NULL};double numeric[]={0};
     OsdiSimParas paras={names,numeric,strings,strings};OsdiInitInfo init={0};
@@ -196,17 +270,20 @@ int main(int argc,char **argv) {
         gptr[index]=&g[position];
         if(entry->react_ptr_off!=UINT32_MAX)*(double **)checked(instance,d->instance_size,entry->react_ptr_off,sizeof(double *))=&c[position];
     }
-    double *previous_state=allocate(d->num_states,sizeof(double)),*next_state=allocate(d->num_states,sizeof(double));
+    double *previous_state=accepted,*next_state=allocate(d->num_states,sizeof(double));
     uint32_t flags=CALC_RESIST_RESIDUAL|CALC_REACT_RESIDUAL|CALC_RESIST_JACOBIAN|CALC_REACT_JACOBIAN|CALC_OP;
     if(mode==0)flags|=ANALYSIS_DC|ANALYSIS_STATIC;
     else if(mode==1)flags|=ANALYSIS_AC;
     else if(mode==2)flags|=ANALYSIS_TRAN;
     else if(mode==3)flags|=ANALYSIS_TRAN|ANALYSIS_IC|ANALYSIS_STATIC;
     else flags|=ANALYSIS_AC|ANALYSIS_NOISE|CALC_NOISE;
+    if(nodeset)flags|=ANALYSIS_NODESET;
+    if(limiting)flags|=ENABLE_LIM|CALC_RESIST_LIM_RHS|CALC_REACT_LIM_RHS;
+    if(limiting==1)flags|=INIT_LIM;
     if(abstime<0 || (mode!=2 && abstime!=0) || (mode==4 ? frequency<=0 : frequency!=0))fail("invalid dynamic context");
     OsdiSimInfo info={.paras=paras,.abstime=abstime,.prev_solve=solve,.prev_state=previous_state,.next_state=next_state,.flags=flags};
     uint32_t returned=d->eval(NULL,instance,model,&info);
-    if(returned) { printf("{\"failure\":{\"stage\":\"eval\",\"flags\":%u}}\n",returned);return 2; }
+    if(returned && (!complete||(returned&~(uint32_t)(EVAL_RET_FLAG_LIM|EVAL_RET_FLAG_FINISH|EVAL_RET_FLAG_STOP)))) { printf("{\"failure\":{\"stage\":\"eval\",\"flags\":%u}}\n",returned);return 2; }
     d->load_residual_resist(instance,model,assembled_f);d->load_residual_react(instance,model,assembled_q);
     d->load_jacobian_resist(instance,model);d->load_jacobian_react(instance,model,1);
     for(uint32_t index=0;index<n;++index) {
@@ -258,7 +335,42 @@ int main(int argc,char **argv) {
         }
         putchar('}');
     }
-    puts("]}");
+    putchar(']');
+    if(complete) {
+        printf(",\"operatingPoint\":[");
+        for(uint32_t index=d->num_params;index<d->num_params+d->num_opvars;++index) {
+            OsdiParamOpvar *entry=&d->param_opvar[index];if(entry->len)fail("array observation is unsupported");
+            if(index!=d->num_params)putchar(',');
+            printf("{\"name\":");string(entry->name[0]);printf(",\"value\":");
+            observation(d->access(instance,model,index,ACCESS_FLAG_READ|ACCESS_FLAG_INSTANCE),entry->flags&PARA_TY_MASK);putchar('}');
+        }
+        putchar(']');
+        if(limiting) { corrections("limitF",d,instance,true);corrections("limitQ",d,instance,false); }
+        else printf(",\"limitF\":[],\"limitQ\":[]");
+        printf(",\"noiseParameters\":[");
+        double *power=allocate(d->num_noise_src,sizeof(double)),*exponent=allocate(d->num_noise_src,sizeof(double));bool separate=false;
+        if(mode==4 && d->num_noise_src)d->load_noise_params(instance,model,power,exponent);
+        for(uint32_t index=0;mode==4 && index<d->num_noise_src;++index) {
+            if(d->noise_source_type[index]==NOISE_TYPE_TABLE)continue;
+            if(separate)putchar(',');separate=true;
+            printf("{\"index\":%u,\"power\":",index);real(fabs(power[index]));printf(",\"exponent\":");real(exponent[index]);putchar('}');
+        }
+        free(power);free(exponent);printf("],\"delays\":[");
+        for(uint32_t index=0;index<d->absdelay_count;++index) {
+            const OsdiAbsDelayInfo *delay=d->absdelay_info+index;if(index)putchar(',');
+            printf("{\"positive\":%u,\"negative\":%u,\"output\":%u,\"delaySeconds\":",delay->input_node_1,delay->input_node_2,delay->output_node);
+            real(*(double *)checked(instance,d->instance_size,delay->delay_offset,sizeof(double)));
+            if(delay->max_delay_offset!=UINT32_MAX) {
+                printf(",\"maximumDelaySeconds\":");real(*(double *)checked(instance,d->instance_size,delay->max_delay_offset,sizeof(double)));
+            }
+            putchar('}');
+        }
+        printf("],\"inputs\":[");
+        for(uint32_t index=0;index<d->num_inputs;++index)
+            printf("%s[%u,%u]",index?",":"",d->inputs[index].node_1,d->inputs[index].node_2);
+        putchar(']');descriptions(library);
+    }
+    puts("}");
     free(model);free(instance);free(bias);free(bias_given);free(given);free(probed);
     free(parent);free(dense);free(root_to_dense);free(solve);free(active_values);free(solve_given);
     free(noise);free(f);free(q);free(assembled_f);free(assembled_q);free(g);free(c);free(previous_state);free(next_state);

@@ -1,0 +1,43 @@
+// One small module for each optional capability that the pinned compiler can generate.
+`include "disciplines.vams"
+
+module limited_diode(a, c);
+    inout a, c; electrical a, c;
+    parameter real is = 1e-14;
+    (*desc="Conductance", units="S"*) real gd;
+    (*desc="Limited voltage", units="V"*) real vd;
+    analog begin
+        vd = $limit(V(a, c), "pnjlim", 0.02585, 0.6);
+        I(a, c) <+ is * (limexp(vd / 0.02585) - 1) + ddt(1e-12 * vd);
+        gd = is / 0.02585 * limexp(vd / 0.02585);
+    end
+endmodule
+
+module delayed_conductance(a, c);
+    inout a, c; electrical a, c;
+    parameter real td = 1n;
+    analog I(a, c) <+ absdelay(V(a, c), td);
+endmodule
+
+module bounded_conductance(a, c);
+    inout a, c; electrical a, c;
+    parameter real vmax = 1;
+    analog begin
+        I(a, c) <+ V(a, c);
+        if (V(a, c) > vmax) $finish;
+        if (V(a, c) < -vmax) $stop;
+    end
+endmodule
+
+module nodeset_conductance(a, c);
+    inout a, c; electrical a, c;
+    analog if (analysis("nodeset")) I(a, c) <+ 2 * V(a, c); else I(a, c) <+ V(a, c);
+endmodule
+
+module noisy_conductance(a, c);
+    inout a, c; electrical a, c;
+    analog begin
+        I(a, c) <+ V(a, c) + white_noise(1e-20, "white") + flicker_noise(1e-18, 1.2, "flicker");
+        I(a, c) <+ noise_table('{1, 1e-20, 10, 1e-21}, "table");
+    end
+endmodule
