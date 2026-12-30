@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.1 — source release candidate
+
+- Verify each private or retained model image using a bounded buffer and the
+  existing SHA-256 session. Check the descriptor and final path before loading.
+- Read numeric parameters in batches and share immutable parameter metadata
+  within one library. Preserve parameter order, per-model limits and storage.
+- Check both Jacobian channels together and retain failure diagnostics without
+  clearing a second diagnostic record on successful evaluation.
+- Validate noise laws before publishing results and restrict noise readers to
+  the requested context. Clear prior outcomes on refusal, distinguish setup
+  from evaluation outcomes in the CLI and retain nonfinite observations in arrays.
+- Keep the 3.0.0 Swift products, wire formats and explicit history contract.
+
 ## 3.0.0 — 2026-12-30 — source release candidate
 
 - Support every capability of OSDI 0.4. [SPEC.md](SPEC.md) lists the requirements, and

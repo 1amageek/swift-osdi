@@ -215,7 +215,7 @@ The root LICENSE/NOTICE and separately identified upstream exceptions are author
 
 [Release admission](RELEASING.md) owns fresh Native Debug, precision Release,
 Address Sanitizer, ordinary Python-denied cache verification and independent public
-`exact: "3.0.0"` consumer gates. Prior 1.2.1/1.2.2 metadata-only compatibility
+`exact: "3.0.1"` consumer gates. Prior 1.2.1/1.2.2 metadata-only compatibility
 receipts remain historical. Version 2.0 changes module/CLI composition and native
 test preparation; those old receipts do not qualify the changed executable or new
 dependency graph. Current finite generic fixtures bind a freshly built worker and
@@ -481,3 +481,23 @@ implementation. Independently establish preservation of the ordered list for arb
 batch partitions. Verify the concrete paths with protocol fixtures, direct native
 comparisons and the paired measurements in the performance tool. The formal model
 does not establish model physics, numeric equivalence or unbounded circuit history.
+
+## First load and repeated evaluation
+
+Keep the default private image and explicit kept-image lifetime. The
+[loader](Sources/OSDIRuntime/LibraryLoading/DESIGN.md) independently verifies the
+actual staged copy. No receipt, source page, model input or caller history can be
+inferred from a prior run. [COSDI](Sources/COSDI/DeviceEvaluation/DESIGN.md) owns
+finite admission and failure publication. Swift owns the exclusive session,
+span dimensions and callback lifetime. Public signatures, the direct observer
+and precision contracts remain unchanged.
+
+| Step | Acceptance before adoption |
+|---|---|
+| P1 | Hash every staged byte with bounded storage. Measure the verifier against the original and measure real private first loads in alternating processes. |
+| P2 | Prove finite classification. Exercise every Jacobian position. Require the original 100 ns and zero-allocation gates in multiple independent runs on each family. |
+| P3 | Bind the exact public SDK version in CoreSpice. Resolve without mirrors or overrides and exercise the adapter, native solver, history and CLI. Tagging and publication require separate authorization. |
+
+Keep compiler, artifact digests, budgets and alternating direct runs fixed.
+Record load, spread and failures. Performance cannot establish source
+equivalence, device physics or an all-history circuit guarantee.

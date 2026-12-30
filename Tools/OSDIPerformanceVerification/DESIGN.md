@@ -117,3 +117,41 @@ missed the limit with unmodified 3.0.0 on three families. Its IMG differences
 between the SDK and direct ABI ranged from −2,119 to +1,834 ns across both
 revisions. Keep the failed check and the original limit. These measurements
 cannot establish a steady-state regression or qualify a release.
+
+### Private image and point evaluation follow-up
+
+The comparison used the same Release probe from 52d0d7d on 3.0.0 and the
+3.0.1 candidate. Each experiment used 32 alternating pairs of new processes
+per model, each with a new private file. The first two columns are from the
+unmodified probe. A second build recorded uptime immediately before staging,
+before entering COSDI and after its return, with output after the last clock
+read. Staging includes source admission, every page, private creation, source
+close and independent file verification. The last column counts pairs in which
+staging took less time. All times are medians with 3.0.0 first.
+
+| Family | Reference and load (ms) | Repeated preparation (µs) | Staging (ms) | Staging wins |
+|---|---:|---:|---:|---:|
+| BULK | 28.95 → 29.13 | 99.4 → 60.2 | 1.860 → 1.553 | 26/32 |
+| CMG | 34.40 → 38.55 | 167.2 → 98.5 | 2.510 → 2.052 | 28/32 |
+| IMG | 30.18 → 28.72 | 74.2 → 44.1 | 1.607 → 1.388 | 27/32 |
+| SOI 101 | 103.04 → 100.67 | 128.6 → 74.4 | 20.588 → 15.573 | 25/32 |
+
+The instrumented load including referencing fell 0.7%, 4.6%, 3.4% and 6.2%.
+The two series disagree on the direction for BULK and CMG. Native open and
+inspection dominated both small and large models. The measurements support a
+reduction in SDK staging work. They do not demonstrate a consistent end-to-end
+latency reduction. The earlier comparison against 52d0d7d also missed its strict
+repeated preparation improvement check on SOI (72.90 → 72.96 µs).
+
+With `OSDI_VERIFIER_IMAGES` set to the four-library directory, the Release test
+`compareStagedVerificationOnModelCopies` alternates the former file referencer
+and the new verifier on the same protected copies. All 32 pairs per family
+improved. Median verification fell 42.6%, 34.5%, 42.1% and 17.4%. This isolates
+verification from source access and native loading.
+
+The first two independent five-process runs of the new Jacobian check added
+62.8/67.4/42.7/55.0 ns and 94.7/84.5/50.4/66.4 ns in table order. The original
+52d0d7d probe added 107.6/115.4/97.8/93.7 ns. An intermediate Swift temporary
+buffer allocated once per evaluation and was discarded. Both accepted runs
+passed the unchanged zero-allocation check. Only the exact commit's release
+gate can supply release evidence.

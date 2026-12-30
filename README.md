@@ -116,9 +116,9 @@ Existing 1.x tags remain unchanged.
 Requires Swift 6.4.3 and an Xcode/macOS SDK supporting macOS 26.
 Use the default `swift` executable.
 
-The source-only release target is **3.0.0**. It supports every
+The source-only release target is **3.0.1**. It supports every
 capability of OSDI 0.4; see the [changelog](CHANGELOG.md). Release admission verifies the canonical
-public `exact: "3.0.0"` consumer, API/CLI persistence and precision worker binding.
+public `exact: "3.0.1"` consumer, API/CLI persistence and precision worker binding.
 
 [Package.swift](Package.swift) requires exact public CircuiteFoundation **26.1021.1**;
 [Package.resolved](Package.resolved) binds it to
@@ -214,7 +214,7 @@ The [external consumer tool](Tools/OSDIConsumerVerification/DESIGN.md) performs 
 fresh source/dependency resolution with explicit public version and commit
 bindings; its
 `--help` documents the exact invocation. It requires no experimental Swift flags
-in the consuming package. Select `--precision` for the required 3.0.0 release/CI
+in the consuming package. Select `--precision` for the required 3.0.1 release/CI
 public source-fact probe, including an actual optional precision export, borrowed
 conditional identities, wrong-operation/limit refusals and explicit cleanup.
 Ordinary mode remains available for lightweight point API/CLI checks. The source
@@ -414,7 +414,7 @@ OpenVAFSupport — Copyright (c) 2026, 1amageek — originates from
 notice and its visible attribution requirements. Upstream-derived compiler patch
 material remains subject to its upstream GPL terms as that notice specifies.
 
-Version 3.0.0 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
+Version 3.0.1 is prepared as a **source-only** distribution. No compiled CLI, precision worker,
 model library or GMP/MPFR archive is included as a release asset. Local builds
 remain supported; binary redistribution requires reviewing the actual linked
 licenses and satisfying their corresponding-source/relinking obligations.
