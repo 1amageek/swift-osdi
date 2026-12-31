@@ -101,6 +101,48 @@ struct OSDIRuntimeTests {
         }
     }
 
+    /// Exercises the short prefix, thin header and both universal table formats before dyld.
+    @Test
+    func rejectsIncompleteImageHeaders() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let file = folder.appendingPathComponent("header.osdi")
+        let cases: [(bytes: Data, field: String, detail: String)] = [
+            (Data(repeating: 0, count: 7), "image", "Image header is unavailable"),
+            (Data(repeating: 0, count: 8), "image", "Truncated Mach-O header"),
+            (Data(repeating: 0, count: 31), "image", "Truncated Mach-O header"),
+            (Data([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1]), "fat_arch", "Universal architecture table exceeds image or metadata budget"),
+            (Data([0xca, 0xfe, 0xba, 0xbf, 0, 0, 0, 1]), "fat_arch", "Universal architecture table exceeds image or metadata budget")
+        ]
+        for item in cases {
+            try item.bytes.write(to: file)
+            let error = try await refusedLoad(file)
+            guard case .native(let issue) = error else { throw TestFailure.unexpectedError(error) }
+            #expect(issue.field == item.field)
+            #expect(issue.detail == item.detail)
+        }
+        try FileManager.default.removeItem(at: folder)
+    }
+
+    /// The first model name consumes the trailing NUL even at the exact budget boundary.
+    @Test
+    func chargesTheFirstNameIncludingItsTerminator() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let file = try fixtures.library("valid_two")
+        let library = try await load(file)
+        let tableBytes = 2 * (library.descriptorStride + UInt64(MemoryLayout<cs_osdi_descriptor_info_record>.stride))
+        let nameBytes = UInt64(library.descriptors[0].name.utf8.count)
+        try library.close()
+        for available in [0, nameBytes, nameBytes + 1] {
+            let limits = try OSDILoadLimits(maximumDescriptors: 2, maximumMetadataBytes: tableBytes + available,
+                                            maximumStorageBytes: 1_048_576)
+            let error = try await refusedLoad(file, limits: limits)
+            guard case .native(let issue) = error else { throw TestFailure.unexpectedError(error) }
+            #expect(issue.code == 7)
+            #expect(issue.field == (available > nameBytes ? "nodes" : "name"))
+        }
+    }
+
     @Test
     func rejectsWrongArchitectureBeforeConstructor() async throws {
         let fixtures = try await OSDIFixtureCache.shared.fixtures()

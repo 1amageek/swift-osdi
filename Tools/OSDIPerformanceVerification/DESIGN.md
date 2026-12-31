@@ -155,3 +155,55 @@ The first two independent five-process runs of the new Jacobian check added
 buffer allocated once per evaluation and was discarded. Both accepted runs
 passed the unchanged zero-allocation check. Only the exact commit's release
 gate can supply release evidence.
+
+## Identity of every sample
+
+[QF-1](../../SPEC.md#qualification-and-first-native-inspection) uses the family
+profile shared with the independent observer. Both probes select descriptor zero.
+Return its actual index and name and the SHA-256 of the loaded library reference
+outside timing. Check these for every sample against the selected profile and
+manifest. Compare the files before and after the series. Use the same probe
+sources on both revisions. Legacy reports without these fields cannot qualify.
+
+## First private open on 2026-12-31
+
+The reference is c7ae3c5. The candidate changes only the native header and
+string checks in the SDK. Both used the updated Release probe on arm64 macOS
+with Swift 6.4.3 and manifest SHA-256
+`1e8cad79a452c2b14ddae772ed65299e71d0980774ed45a880dc2c17bae0b86d`.
+Each series alternated 64 pairs per family, one process and one fresh private
+copy per observation. All pairs include the first evaluation with explicit
+zero history. OS caches may be warm. The independent checks ran separately.
+
+Five uptime samples in temporary builds bracketed image inspection, dlopen,
+symbol and table admission, and the descriptor loop ending before limit binding.
+Inspection sums the three intervals outside dlopen for each process. The native
+interval includes dlopen. A second series measured uninstrumented loads from
+source referencing to the returned library. Times are medians, reference first.
+
+| Family | Descriptors (µs) | Inspection (µs) | Faster inspections | Native interval (ms) | Load (ms) | Through first result (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| BULK | 45.71 → 38.77 | 119.04 → 110.15 | 52/64 | 21.06 → 20.77 | 26.02 → 25.42 | 26.62 → 26.03 |
+| CMG | 60.54 → 49.15 | 142.79 → 130.44 | 55/64 | 23.11 → 22.75 | 29.15 → 30.53 | 30.24 → 31.47 |
+| IMG | 19.15 → 14.19 | 98.90 → 93.40 | 49/64 | 25.00 → 25.63 | 30.90 → 31.24 | 31.39 → 31.73 |
+| SOI 101 | 60.85 → 53.13 | 158.40 → 149.15 | 45/64 | 69.77 → 70.76 | 95.05 → 97.13 | 95.87 → 97.92 |
+
+The median sum of the four inspection times fell 6.95%. The loader accounted
+for over 99% of the native interval on each family. The summed uninstrumented
+load improved in 32 of 64 pairs and its median rose 2.56%. These observations
+support faster inspection only. A special case for empty strings was discarded
+after a resident-image gain failed to carry over to first access.
+
+| Family | First preparation (µs) | Repeated preparation (µs) | First model close (µs) | Median SDK evaluation overhead (ns) |
+|---|---:|---:|---:|---:|
+| BULK | 500.79 → 503.90 | 54.85 → 56.50 | 1.38 → 1.33 | 55.90 |
+| CMG | 774.67 → 775.25 | 88.88 → 91.83 | 1.46 → 1.46 | 56.48 |
+| IMG | 378.40 → 378.94 | 40.48 → 40.96 | 1.40 → 1.42 | 47.17 |
+| SOI 101 | 647.38 → 644.90 | 68.31 → 70.48 | 1.62 → 1.58 | 52.08 |
+
+Repeated preparation uses the median of 31 preparations per process. The
+separate five-process comparison against direct ABI measured zero allocations
+in every 1,000-evaluation sample. Repeated preparation was 1.2–3.3% slower
+than c7ae3c5 in this series. Against 3.0.0, the 32-pair preparation comparison
+retained an 8.1–9.7% reduction for the first preparation and 38.1–40.5% for
+repeated preparations across the four families.

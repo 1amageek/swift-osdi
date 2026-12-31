@@ -108,3 +108,18 @@ header. Actual generated OpenVAF models establish compatibility beyond fixture
 shape. Other hosts remain unsupported until compile/link/runtime qualification.
 Changing the public header requires the Swift loader/storage owner and its tests
 to be rechecked together.
+
+## First native inspection (OPEN-1)
+
+    verified closed file -> bounded header read -> unchanged dyld open
+      -> tables and descriptor strings in ABI order -> publish or unload
+
+The common thin image can supply the prefix and native header in one read.
+Universal slices retain offset and size checks. A short prefix, truncated
+header, wrong architecture and non-library remain separate failures. Inspect
+strings within the smaller of remaining metadata and address space. A fast
+path must consume exactly the first terminator plus one byte, or fail at the
+original field without spending more budget. No word load may cross a string
+object. All pointers borrow the live image only. No metadata or image is
+shared across loads. Compare cold private copies and measure inspection apart
+from dlopen. Repeated inspections on a resident handle are diagnostic only.

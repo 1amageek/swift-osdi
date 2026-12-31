@@ -40,7 +40,7 @@ typedef struct cs_validation {
     cs_osdi_error *error;
 } cs_validation;
 
-static int32_t failure(cs_osdi_error *error, int32_t code, uint32_t index,
+static __attribute__((cold)) int32_t failure(cs_osdi_error *error, int32_t code, uint32_t index,
                        const char *field, const char *format, ...) {
     if (error) {
         memset(error, 0, sizeof(*error));
@@ -78,17 +78,22 @@ static int32_t table(cs_validation *v, const void *pointer, uint64_t count,
     return consume(v, bytes, field);
 }
 
-static int32_t text(cs_validation *v, const char *string, const char *field, uint64_t *length) {
+/* Keep the remaining budget in the descriptor loop across consecutive
+ * name, description and unit checks. Format errors on the cold path. */
+static inline __attribute__((always_inline))
+int32_t text(cs_validation *v, const char *string, const char *field, uint64_t *length) {
     if (!string) return malformed(v, field, "Required string is null");
     uint64_t bound = v->remaining;
     if (bound > SIZE_MAX) bound = SIZE_MAX;
     if (bound > UINTPTR_MAX - (uintptr_t)string) bound = UINTPTR_MAX - (uintptr_t)string;
-    const char *end = memchr(string, 0, (size_t)bound);
-    if (!end) return failure(v->error, CS_OSDI_RESOURCE_LIMIT, v->index, field,
-                             "String is not terminated within the metadata budget");
-    uint64_t bytes = (uint64_t)(end - string) + 1;
-    if (length) *length = bytes - 1;
-    return consume(v, bytes, field);
+    /* The live image owns this prefix. A length below bound leaves room
+     * for the terminator, so the charge cannot wrap or exceed remaining. */
+    size_t used = strnlen(string, (size_t)bound);
+    if (used == bound) return failure(v->error, CS_OSDI_RESOURCE_LIMIT, v->index, field,
+                                       "String is not terminated within the metadata budget");
+    if (length) *length = used;
+    v->remaining -= used + 1;
+    return CS_OSDI_SUCCESS;
 }
 
 static int32_t span(cs_validation *v, uint32_t offset, uint64_t count, uint64_t size,
@@ -328,10 +333,7 @@ static uint32_t big32(const unsigned char *bytes) {
 }
 static uint64_t big64(const unsigned char *bytes) { return (uint64_t)big32(bytes) << 32 | big32(bytes + 4); }
 
-static int32_t inspect_header(int fd, uint64_t offset, uint64_t size, cs_osdi_error *error) {
-    struct mach_header_64 header;
-    if (size < sizeof(header) || offset > INT64_MAX || pread(fd, &header, sizeof(header), (off_t)offset) != sizeof(header))
-        return failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "image", "Truncated Mach-O header");
+static int32_t inspect_header(struct mach_header_64 header, cs_osdi_error *error) {
     if (header.magic != MH_MAGIC_64 || header.cputype != CPU_TYPE_ARM64
         || (header.cpusubtype & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64_ALL)
         return failure(error, CS_OSDI_WRONG_ARCHITECTURE, UINT32_MAX, "architecture", "A native arm64 Mach-O slice is required");
@@ -344,9 +346,13 @@ static int32_t inspect_image(const char *path, const cs_osdi_limits *limits, cs_
     int fd = open(path, O_RDONLY);
     if (fd < 0) return failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "path", "%s", strerror(errno));
     struct stat st;
-    unsigned char header[8];
+    /* One aligned local owns the initial read. Inspect a universal prefix
+     * only after eight bytes and a native header only after a complete read. */
+    struct mach_header_64 native;
+    const unsigned char *header = (const unsigned char *)&native;
+    ssize_t received;
     int32_t result;
-    if (fstat(fd, &st) || st.st_size < 8 || pread(fd, header, sizeof(header), 0) != sizeof(header)) {
+    if (fstat(fd, &st) || st.st_size < 8 || (received = pread(fd, &native, sizeof(native), 0)) < 8) {
         result = failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "image", "Image header is unavailable");
     } else if (big32(header) == FAT_MAGIC || big32(header) == FAT_MAGIC_64) {
         uint32_t count = big32(header + 4);
@@ -366,11 +372,15 @@ static int32_t inspect_image(const char *path, const cs_osdi_limits *limits, cs_
                 uint64_t size = entry_size == sizeof(struct fat_arch) ? big32(entry + 12) : big64(entry + 16);
                 if (offset > (uint64_t)st.st_size || size > (uint64_t)st.st_size - offset)
                     result = failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "fat_arch", "Architecture slice exceeds image");
-                else result = inspect_header(fd, offset, size, error);
+                else if (size < sizeof(native) || pread(fd, &native, sizeof(native), (off_t)offset) != sizeof(native))
+                    result = failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "image", "Truncated Mach-O header");
+                else result = inspect_header(native, error);
                 break;
             }
         }
-    } else result = inspect_header(fd, 0, (uint64_t)st.st_size, error);
+    } else if (st.st_size < (off_t)sizeof(native) || received != sizeof(native)) {
+        result = failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "image", "Truncated Mach-O header");
+    } else result = inspect_header(native, error);
     if (close(fd) && result == CS_OSDI_SUCCESS)
         result = failure(error, CS_OSDI_OPEN_FAILED, UINT32_MAX, "path", "Image inspection close failed: %s", strerror(errno));
     return result;
