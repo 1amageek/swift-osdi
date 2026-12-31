@@ -50,7 +50,7 @@ def run(arguments, output, label, receipts, expected=0):
 
 def command(oracle, library, request, potentials=None):
     arguments = [oracle, library, str(request['descriptorIndex']),
-                 repr(request['temperatureKelvin']), str(request['connectedTerminalCount'])]
+                 repr(request['temperatureKelvin']), str(request['connectedTerminalCount']), 'e:operating_point=0']
     for parameter in request['parameters']:
         value = parameter['value']
         kind = value['kind']
@@ -188,7 +188,8 @@ def build(args):
         n = len(reference['nodes'])
         assert len(reference['f']) == len(reference['q']) == n
         assert len(reference['g']) == len(reference['c']) == n*n
-        assert reference['evaluationFlags'] == 34863 and reference['modelFlags'] == 0
+        if reference['evaluationFlags'] != 34831 or reference['modelFlags'] != 0:
+            raise RuntimeError('Unexpected DC evaluation or model flags')
         case = {'id': request['id'], 'library': str(libraries[request['library']]),
                 'artifactSHA256': digest(libraries[request['library']]),
                 'input': request, 'reference': reference}

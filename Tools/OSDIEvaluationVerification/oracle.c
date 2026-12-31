@@ -74,13 +74,42 @@ static uint32_t parameter(OsdiDescriptor *descriptor,const char *name) {
     if(found==UINT32_MAX) fail("unknown parameter");
     return found;
 }
+/* The calling setup phase owns one bounded, ordered log. */
+typedef struct {
+    size_t count,used;
+    struct { uint32_t level; size_t offset; } entries[128];
+    char bytes[65536];
+} SetupLog;
+
 static void log_message(void *handle,const char *message,uint32_t level) {
-    (void)handle; fprintf(stderr,"model[%u] %s\n",level,message);
-    /* Native formatting transfers allocated messages except LOG_FMT_ERR literals. */
-    if(message && !(level&LOG_FMT_ERR))free((void *)message);
+    if(!message)fail("missing log message");
+    SetupLog *log=handle;
+    if(log) {
+        size_t capacity=sizeof(log->bytes)-log->used;
+        size_t length=strnlen(message,capacity);
+        if(length==capacity || log->count==128)fail("diagnostic budget exceeded");
+        log->entries[log->count].level=level;
+        log->entries[log->count++].offset=log->used;
+        memcpy(log->bytes+log->used,message,length+1);
+        log->used+=length+1;
+    }
+    fprintf(stderr,"model[%u] %s\n",level,message);
+    if(!(level&LOG_FMT_ERR))free((void *)message);
 }
-static void initialized(OsdiInitInfo *info,const char *stage) {
-    if(info->flags || info->num_errors) {
+
+static void setup_observations(const SetupLog *log,uint32_t flags) {
+    printf(",\"setupFlags\":%u,\"setupDiagnostics\":[",flags);
+    for(size_t i=0;i<log->count;++i) {
+        if(i)putchar(',');
+        printf("{\"level\":%u,\"message\":",log->entries[i].level);
+        string(log->bytes+log->entries[i].offset);
+        putchar('}');
+    }
+    putchar(']');
+}
+static void initialized(OsdiInitInfo *info,const char *stage,bool records_outcomes) {
+    uint32_t allowed=records_outcomes?(EVAL_RET_FLAG_FINISH|EVAL_RET_FLAG_STOP):0;
+    if((info->flags&~allowed) || info->num_errors) {
         printf("{\"failure\":{\"stage\":");string(stage);
         printf(",\"flags\":%u,\"count\":%u,\"errors\":[",info->flags,info->num_errors);
         for(uint32_t index=0;index<info->num_errors;++index) {
@@ -156,28 +185,105 @@ static void corrections(const char *name,OsdiDescriptor *d,void *instance,bool r
     }
     putchar(']');
 }
-/* Independent descriptor walk at the setup boundary, before eval may change storage. */
+/* The observer owns all data until serialization. A later model access may
+ * invalidate a returned address, so copy each value before the next access. */
 typedef struct {
-    union { double real; int32_t integer; } scalar;
+    void *data;
     bool given;
-} NumericObservation;
-static NumericObservation *observe_parameters(OsdiDescriptor *d,void *instance,void *model) {
-    NumericObservation *observations=allocate((size_t)d->num_params*2,sizeof(NumericObservation));
+} Observation;
+
+static Observation *observe_parameters(OsdiDescriptor *d,void *instance,void *model) {
+    Observation *rows=allocate((size_t)d->num_params*2,sizeof(Observation));
+    size_t remaining=16777216;
     for(uint32_t index=0;index<d->num_params;++index) {
         const OsdiParamOpvar *entry=&d->param_opvar[index];
         uint32_t type=entry->flags&PARA_TY_MASK;
-        if(entry->len||(type!=PARA_TY_REAL&&type!=PARA_TY_INT))fail("expected scalar BSIM parameter");
-        for(uint32_t scope=0;scope<=((entry->flags>>30)==1);++scope) {
+        if(type>PARA_TY_STR || (entry->flags>>30)!=(uint32_t)(index<d->num_instance_params))
+            fail("invalid parameter descriptor");
+        size_t count=entry->len?entry->len:1;
+        size_t stride=type==PARA_TY_REAL?sizeof(double):(type==PARA_TY_INT?sizeof(int32_t):sizeof(char *));
+        for(uint32_t scope=0;scope<=(index<d->num_instance_params);++scope) {
+            if(count>remaining/stride)fail("parameter snapshot exceeds budget");
+            remaining-=count*stride;
             void *p=d->access(instance,model,index,ACCESS_FLAG_READ|(scope?ACCESS_FLAG_INSTANCE:0));
-            if(!p)fail("BSIM parameter read rejected");
-            NumericObservation *item=&observations[index*2+scope];
-            if(type==PARA_TY_REAL)item->scalar.real=*(double *)p;
-            else item->scalar.integer=*(int32_t *)p;
+            if(!p)fail("parameter read rejected");
+            Observation *item=&rows[index*2+scope];
+            item->data=allocate(count,stride);
+            memcpy(item->data,p,count*stride);
+            if(type==PARA_TY_STR) {
+                char **values=item->data;
+                for(size_t i=0;i<count;++i) {
+                    if(!values[i])fail("missing string parameter");
+                    size_t length=strnlen(values[i],remaining);
+                    if(length==remaining)fail("string parameter exceeds snapshot budget");
+                    char *copy=allocate(length+1,1);
+                    memcpy(copy,values[i],length+1);
+                    values[i]=copy;
+                    remaining-=length+1;
+                }
+            }
             item->given=scope?d->given_flag_instance(instance,index):d->given_flag_model(model,index);
         }
     }
-    return observations;
+    return rows;
 }
+
+/* No addresses from the model survive in this snapshot. */
+static void print_and_release(Observation *item,uint32_t type,uint32_t length) {
+    if(!length)value(item->data,type);
+    else {
+        const char *name=type==PARA_TY_REAL?"real":(type==PARA_TY_INT?"integer":"string");
+        printf("{\"kind\":\"%sArray\",\"%ss\":[",name,name);
+        for(uint32_t i=0;i<length;++i) {
+            if(i)putchar(',');
+            if(type==PARA_TY_REAL)real(((double *)item->data)[i]);
+            else if(type==PARA_TY_INT)printf("%d",((int32_t *)item->data)[i]);
+            else string(((char **)item->data)[i]);
+        }
+        printf("]}");
+    }
+    if(type==PARA_TY_STR)
+        for(uint32_t i=0;i<(length?length:1);++i)free(((char **)item->data)[i]);
+    free(item->data);
+}
+static void print_parameters(OsdiDescriptor *d,void *instance,void *model,const bool *probed,
+                             Observation *snapshot,const SetupLog *log,uint32_t setup_flags) {
+    if(snapshot)setup_observations(log,setup_flags);
+    printf(",\"parameters\":[");bool first=true;
+    for(uint32_t index=0;index<d->num_params+(snapshot?d->num_opvars:0);++index)if(snapshot||probed[index]) {
+        OsdiParamOpvar *entry=&d->param_opvar[index];uint32_t kind=entry->flags>>30,type=entry->flags&PARA_TY_MASK;
+        if(!first)putchar(',');first=false;
+        printf("{\"index\":%u,\"kind\":%u,\"type\":%u,\"names\":[",index,kind,type);
+        for(uint32_t alias=0;alias<=entry->num_alias;++alias) { if(alias)putchar(',');string(entry->name[alias]); }
+        putchar(']');
+        if(snapshot) {
+            printf(",\"arrayLength\":%u,\"units\":",entry->len);string(entry->units);
+            printf(",\"description\":");string(entry->description);
+            if(index>=d->num_params) {
+                if(kind!=2 || type>PARA_TY_STR)fail("invalid operating point metadata");
+                putchar('}');
+                continue;
+            }
+        }
+        for(uint32_t scope=0;scope<=(kind==1);++scope) {
+            const char *name=scope?"instance":"model";
+            printf(",\"%sValue\":",name);
+            bool is_given;
+            if(snapshot) {
+                Observation *item=&snapshot[index*2+scope];
+                print_and_release(item,type,entry->len);
+                is_given=item->given;
+            } else {
+                value(d->access(instance,model,index,ACCESS_FLAG_READ|(scope?ACCESS_FLAG_INSTANCE:0)),type);
+                is_given=scope?d->given_flag_instance(instance,index):d->given_flag_model(model,index);
+            }
+            printf(",\"%sGiven\":%s",name,is_given?"true":"false");
+        }
+        putchar('}');
+    }
+    putchar(']');
+}
+
 int main(int argc,char **argv) {
     if(argc<5)fail("usage: oracle library descriptorIndex kelvin ports [p:m|i:r|i|s:name=value] [v:node=value] [r:name]");
     double selected=number(argv[2]),temperature=number(argv[3]),ports=number(argv[4]);
@@ -189,7 +295,7 @@ int main(int argc,char **argv) {
     unsigned char *descriptors=dlsym(library,"OSDI_DESCRIPTORS");
     if(!major||!minor||!count||!stride||!descriptors||*major!=0||*minor!=4||*stride<sizeof(OsdiDescriptor)||selected>=*count)fail("unsupported oracle ABI");
     OsdiDescriptor *d=(OsdiDescriptor *)(descriptors+(uint32_t)selected*(size_t)*stride);
-    if(d->num_nodes==0||d->num_nodes>64||d->num_states>64||ports>d->num_terminals||d->num_params>8192)fail("oracle bounds exceeded");
+    if(d->num_nodes==0||d->num_nodes>64||d->num_states>64||ports>d->num_terminals||d->num_params>8192||d->num_opvars>8192||d->num_instance_params>d->num_params)fail("oracle bounds exceeded");
     void (**logger)(void *,const char *,uint32_t)=dlsym(library,"osdi_log");
     if(logger)*logger=log_message;
     uint32_t n=d->num_nodes;
@@ -199,16 +305,21 @@ int main(int argc,char **argv) {
     bool *probed=allocate(d->num_params,sizeof(bool));
     char **owned=allocate((size_t)argc,sizeof(char *));uint32_t owned_count=0;
     /* With e:complete, eval outcomes are observations and the optional capabilities are reported. */
-    bool complete=false,all_numeric=false;uint32_t limiting=0;bool nodeset=false;double *accepted=allocate(d->num_states,sizeof(double));
+    bool complete=false,all_parameters=false,setup_only=false,operating_point=false;uint32_t limiting=0;bool nodeset=false;double *accepted=allocate(d->num_states,sizeof(double));
     uint32_t mode=0;double abstime=0,frequency=0;
     for(int argument=5;argument<argc;++argument) {
         char *assignment=strdup(argv[argument]);if(!assignment)fail("allocation failed");
         owned[owned_count++]=assignment;
         if(!strncmp(assignment,"r:",2)) { probed[parameter(d,assignment+2)]=true;continue; }
         char *equal=strchr(assignment,'=');if(!equal)fail("missing assignment value");*equal=0;
+        if(!strcmp(assignment,"e:operating_point")) {
+            if(strcmp(equal+1,"0")&&strcmp(equal+1,"1"))fail("invalid operating point request");
+            operating_point=equal[1]=='1';continue;
+        }
+        if(!strcmp(assignment,"e:setup_only")) { setup_only=number(equal+1)!=0;continue; }
         if(!strcmp(assignment,"e:mode")) { double v=number(equal+1);if(v<0||v>4||v!=floor(v))fail("invalid mode");mode=(uint32_t)v;continue; }
         if(!strcmp(assignment,"e:complete")) { complete=number(equal+1)!=0;continue; }
-        if(!strcmp(assignment,"e:all_numeric")) { all_numeric=number(equal+1)!=0;continue; }
+        if(!strcmp(assignment,"e:all_parameters")||!strcmp(assignment,"e:all_numeric")) { all_parameters=number(equal+1)!=0;continue; }
         if(!strcmp(assignment,"e:limiting")) { limiting=(uint32_t)number(equal+1);if(limiting>2)fail("invalid limiting");continue; }
         if(!strcmp(assignment,"e:nodeset")) { nodeset=number(equal+1)!=0;continue; }
         if(!strncmp(assignment,"s:",2)) {
@@ -243,7 +354,8 @@ int main(int argc,char **argv) {
             *(int32_t *)destination=(int32_t)integer;
         } else *(char **)destination=equal+1;
     }
-    if(d->absdelay_count&&!complete)fail("oracle bounds exceeded");
+    if(setup_only&&!all_parameters)fail("setup observation requires a full snapshot");
+    if(d->absdelay_count&&!complete&&!setup_only)fail("oracle bounds exceeded");
     uint32_t *limit_count=dlsym(library,"OSDI_LIM_TABLE_LEN");OsdiLimFunction *limits=dlsym(library,"OSDI_LIM_TABLE");
     for(uint32_t index=0;limiting&&limits&&index<*limit_count;++index) {
         if(strcmp(limits[index].name,"pnjlim")||limits[index].num_args!=2)fail("oracle has no such limit function");
@@ -251,10 +363,24 @@ int main(int argc,char **argv) {
     }
     char *names[]={"gmin",NULL},*strings[]={NULL};double numeric[]={0};
     OsdiSimParas paras={names,numeric,strings,strings};OsdiInitInfo init={0};
-    d->setup_model(NULL,model,&paras,&init);initialized(&init,"setup_model");
+    SetupLog log={0};
+    d->setup_model(&log,model,&paras,&init);initialized(&init,"setup_model",all_parameters);
+    uint32_t setup_flags=init.flags;
     init=(OsdiInitInfo){0};
-    d->setup_instance(NULL,instance,model,temperature,(uint32_t)ports,&paras,&init);initialized(&init,"setup_instance");
-    NumericObservation *snapshot=all_numeric?observe_parameters(d,instance,model):NULL;
+    d->setup_instance(&log,instance,model,temperature,(uint32_t)ports,&paras,&init);
+    initialized(&init,"setup_instance",all_parameters);
+    setup_flags|=init.flags;
+    Observation *snapshot=all_parameters?observe_parameters(d,instance,model):NULL;
+    if(setup_only) {
+        printf("{\"descriptor\":");string(d->name);
+        print_parameters(d,instance,model,probed,snapshot,&log,setup_flags);
+        puts("}");
+        free(model);free(instance);free(bias);free(bias_given);free(given);free(probed);free(snapshot);free(accepted);
+        for(uint32_t i=0;i<owned_count;++i)free(owned[i]);
+        free(owned);
+        if(dlclose(library))fail("oracle unload failed");
+        return 0;
+    }
     uint32_t *parent=allocate(n+1,sizeof(uint32_t));for(uint32_t index=0;index<=n;++index)parent[index]=index;
     bool *collapsed=checked(instance,d->instance_size,d->collapsed_offset,d->num_collapsible*sizeof(bool));
     for(uint32_t index=0;index<d->num_collapsible;++index)if(collapsed[index]) {
@@ -295,7 +421,8 @@ int main(int argc,char **argv) {
         if(entry->react_ptr_off!=UINT32_MAX)*(double **)checked(instance,d->instance_size,entry->react_ptr_off,sizeof(double *))=&c[position];
     }
     double *previous_state=accepted,*next_state=allocate(d->num_states,sizeof(double));
-    uint32_t flags=CALC_RESIST_RESIDUAL|CALC_REACT_RESIDUAL|CALC_RESIST_JACOBIAN|CALC_REACT_JACOBIAN|CALC_OP;
+    uint32_t flags=CALC_RESIST_RESIDUAL|CALC_REACT_RESIDUAL|CALC_RESIST_JACOBIAN|CALC_REACT_JACOBIAN;
+    if(operating_point)flags|=CALC_OP;
     if(mode==0)flags|=ANALYSIS_DC|ANALYSIS_STATIC;
     else if(mode==1)flags|=ANALYSIS_AC;
     else if(mode==2)flags|=ANALYSIS_TRAN;
@@ -345,33 +472,10 @@ int main(int argc,char **argv) {
     printf(",\"maximumTimestep\":");
     double bound=d->bound_step_offset==UINT32_MAX?INFINITY:*(double *)checked(instance,d->instance_size,d->bound_step_offset,sizeof(double));
     if(isinf(bound)&&bound>0)printf("null");else real(bound);
-    printf(",\"parameters\":[");bool first=true;
-    for(uint32_t index=0;index<d->num_params;++index)if(all_numeric||probed[index]) {
-        OsdiParamOpvar *entry=&d->param_opvar[index];uint32_t kind=entry->flags>>30,type=entry->flags&PARA_TY_MASK;
-        if(!first)putchar(',');first=false;
-        printf("{\"index\":%u,\"kind\":%u,\"type\":%u,\"names\":[",index,kind,type);
-        for(uint32_t alias=0;alias<=entry->num_alias;++alias) { if(alias)putchar(',');string(entry->name[alias]); }
-        putchar(']');
-        for(uint32_t scope=0;scope<=(kind==1);++scope) {
-            const char *name=scope?"instance":"model";
-            printf(",\"%sValue\":",name);
-            bool is_given;
-            if(snapshot) {
-                NumericObservation *item=&snapshot[index*2+scope];
-                value(&item->scalar,type);
-                is_given=item->given;
-            } else {
-                value(d->access(instance,model,index,ACCESS_FLAG_READ|(scope?ACCESS_FLAG_INSTANCE:0)),type);
-                is_given=scope?d->given_flag_instance(instance,index):d->given_flag_model(model,index);
-            }
-            printf(",\"%sGiven\":%s",name,is_given?"true":"false");
-        }
-        putchar('}');
-    }
-    putchar(']');
+    print_parameters(d,instance,model,probed,snapshot,&log,setup_flags);
     if(complete) {
         printf(",\"operatingPoint\":[");
-        for(uint32_t index=d->num_params;index<d->num_params+d->num_opvars;++index) {
+        for(uint32_t index=d->num_params;operating_point&&index<d->num_params+d->num_opvars;++index) {
             OsdiParamOpvar *entry=&d->param_opvar[index];if(entry->len)fail("array observation is unsupported");
             if(index!=d->num_params)putchar(',');
             printf("{\"name\":");string(entry->name[0]);printf(",\"value\":");

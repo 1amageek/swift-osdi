@@ -128,3 +128,21 @@ clean commit + exact models -> exported symbols all classified
 
 It builds and runs everything itself and accepts no earlier receipt. Any failed command,
 rejected noise value, changed file or missing family ends it without a passing receipt.
+
+## Independent qualification boundary (QF-1 to QF-3)
+
+    manifest + known family profile -> immutable selection -> fresh observations
+    C ABI setup -> owned parameter snapshot + diagnostics -> evaluation flags -> outputs
+    CLI request -> persisted request/artifact binding -> preparation -> evaluation
+    both paths -> compare identity, flags and complete observations -> receipt
+
+The selection binds the four release IDs and retains the earlier SOI profile.
+The direct observer uses only the pinned C header and its own storage. A single
+invocation owns all copied scalar, array and string values until serialization.
+Capture the log synchronously with bounded message count and total bytes, before
+freeing model messages. Separate preparation from evaluation. Decode metadata
+from native fields independently of CLI field names. Invalid kinds, lengths,
+ordering, types, diagnostics or flags fail the check. A refused evaluation
+publishes no preparation, so only its identity, context and typed refusal can
+be checked. The capability fixture exposes the actual flag word via a residual,
+including operating-point off and on, without changing the product JSON schema.

@@ -1,7 +1,8 @@
 /* One model that uses every optional OSDI 0.4 item. It is an ABI transport oracle and not a
  * physical model: the tests know its closed-form values.
  * CAPABILITY_MODE: 0 complete, 1 negative delay, 2 finish request during setup,
- * 3 all nine Jacobian positions, of which the voltage of the last node selects a nonfinite one. */
+ * 3 all nine Jacobian positions, of which the voltage of the last node selects a nonfinite one,
+ * 4 report the complete input flag word through the first residual. */
 #include "osdi_0_4.h"
 #include <math.h>
 #include <stddef.h>
@@ -136,7 +137,7 @@ static uint32_t evaluate(void *handle, void *instance_, void *model_, OsdiSimInf
     double g = info->flags & ANALYSIS_NODESET ? 4 : 2, c = 3;
     double current = g * limited + info->prev_solve[instance->map[2]] + model->offsets[2] + model->counts[1] + instance->widths[1];
     instance->g = g; instance->fault = (int32_t)info->prev_solve[instance->map[2]];
-    instance->f[0] = current; instance->f[1] = -g * limited;
+    instance->f[0] = CAPABILITY_MODE == 4 ? (double)info->flags : current; instance->f[1] = -g * limited;
     instance->q[0] = c * limited; instance->q[1] = 0;
     if (info->flags & CALC_RESIST_LIM_RHS) { instance->limit_f[0] = g * (limited - v); instance->limit_f[1] = -g * (limited - v); }
     if (info->flags & CALC_REACT_LIM_RHS) { instance->limit_q[0] = c * (limited - v); instance->limit_q[1] = 0; }

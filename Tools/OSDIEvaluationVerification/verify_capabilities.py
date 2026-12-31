@@ -3,12 +3,14 @@
 from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from itertools import product
 import json
 import os
 import shutil
 
 from build import digest, run, save
-from verify_families import exact, jacobian, outcome_names, require
+from family_identity import check_descriptor, check_images, require, select
+from verify_families import check_flags, check_preparation, exact, jacobian, outcome_names, same_json
 
 MODES = {'dc': 0, 'ac': 1, 'transient': 2, 'transientInitialization': 3, 'noise': 4}
 LIMITING = {'disabled': 0, 'initializing': 1, 'enabled': 2}
@@ -33,18 +35,19 @@ def parameter_arguments(parameters):
 def check(point, args, receipts):
     """Compare one point and return its record."""
     label, library, context = point['label'], point['library'], dict(point['context'])
+    context['operatingPoint'] = True
     frequency = context.get('noiseFrequencyHz', 0)
     command = [args.oracle, library, point['descriptor'], point['temperature'], point['terminals'],
                *parameter_arguments(point['parameters']),
                *[f'v:{name}={value!r}' for name, value in point['potentials'].items()],
                *[f's:{index}={value!r}' for index, value in enumerate(point.get('states', []))],
-               'e:complete=1', f'e:mode={MODES[context["mode"]]}', f'e:time={context["timeSeconds"]!r}',
+               'e:complete=1', f'e:operating_point={int(context["operatingPoint"])}', 'e:all_parameters=1', f'e:mode={MODES[context["mode"]]}', f'e:time={context["timeSeconds"]!r}',
                f'e:frequency={frequency!r}', f'e:limiting={LIMITING[context.get("limiting", "disabled")]}',
                f'e:nodeset={int(context.get("nodeset", False))}']
     reference = json.loads(run(command, args.output, label + '-oracle', receipts))
+    check_flags(context, reference['evaluationFlags'], label)
     size = library.stat().st_size
     pages = (size + 65_535) // 65_536
-    context['operatingPoint'] = True
     request = {
         'schemaVersion': 3, 'operation': 'evaluate', 'context': context,
         'limitFunctions': 'spice3', 'suppliesDelayHistory': True,
@@ -63,8 +66,16 @@ def check(point, args, receipts):
     save(request_path, request)
     message = run([args.cli, 'evaluate', '--request', request_path, '--output', report_path], args.output, label + '-cli', receipts)
     report = json.loads(report_path.read_bytes())
-    require(report['succeeded'], f'{label}: failed report')
+    require(report['succeeded'] and same_json(report['input'], request), f'{label}: failed or wrong request')
+    require(report['requestBinding'] == dict(sha256=digest(request_path), byteCount=request_path.stat().st_size),
+            f'{label}: request binding')
+    if 'family' in point:
+        fact = point['family']
+        check_descriptor(fact, reference['descriptor'], reference['descriptorIndex'])
+        check_descriptor(fact, report['descriptor']['name'], report['descriptor']['index'])
+        require(report['artifactBinding']['sha256'] == fact['sha256'], f'{label}: image mismatch')
     prepared, evaluation = report['prepared'], report['evaluation']
+    check_preparation(prepared, reference, label)
     values = {**evaluation, **jacobian(report)}
     for field in ['f', 'q', 'g', 'c', 'nextState']:
         exact(values[field], reference[field], f'{label}.{field}')
@@ -88,7 +99,7 @@ def check(point, args, receipts):
     for nature in prepared['library']['natures']:
         names = [attribute['name'] for attribute in nature['attributes']]
         require(len(names) == len(set(names)), f'{label}: {nature["name"]} has an attribute of another entry')
-    return {'label': label, 'librarySHA256': digest(library), 'context': context, 'status': 'passed',
+    return {'label': label, 'librarySHA256': digest(library), 'context': context, 'evaluationFlags': reference['evaluationFlags'], 'status': 'passed',
             'outcomes': evaluation['outcomes'], 'operatingPointCount': len(evaluation['operatingPoint']),
             'noiseParameterCount': len(evaluation['noiseParameters']), 'natureCount': len(prepared['library']['natures']),
             'requestSHA256': digest(request_path), 'reportSHA256': digest(report_path)}
@@ -117,14 +128,15 @@ def nature_point(library):
             'parameters': [], 'potentials': {'a': 1, 'c': 0}, 'context': {'mode': 'dc', 'timeSeconds': 0}}
 
 
-def family_points(manifest, identifiers):
-    libraries = {item['id']: item for item in manifest['libraries']}
+def family_points(manifest, libraries):
     points = []
     for case in manifest['cases']:
         device = case['input']['devices'][0]
-        if device['library'] not in identifiers:
+        if device['library'] not in libraries:
             continue
         fact = libraries[device['library']]
+        require(type(device['descriptorIndex']) is int and device['descriptorIndex'] == fact['descriptorIndex'],
+                f'{case["id"]}: wrong case descriptor')
         library = Path(fact['path']).resolve(strict=True)
         require(digest(library) == fact['sha256'], f'{case["id"]}: artifact identity mismatch')
         values = {unknown['id']: unknown['value'] for unknown in case['reference']['unknowns']}
@@ -134,10 +146,10 @@ def family_points(manifest, identifiers):
             context = {'mode': mode, 'timeSeconds': time}
             if frequency:
                 context['noiseFrequencyHz'] = frequency
-            points.append({'label': f'{case["id"]}-{mode}', 'library': library, 'descriptor': device['descriptorIndex'],
+            points.append({'label': f'{case["id"]}-{mode}', 'library': library, 'family': fact, 'descriptor': device['descriptorIndex'],
                            'temperature': device['temperatureKelvin'], 'terminals': device['connectedTerminalCount'],
                            'parameters': device['parameters'], 'potentials': potentials, 'context': context})
-    require({p['library'] for p in points} == {Path(libraries[i]['path']).resolve() for i in identifiers},
+    require({p['library'] for p in points} == {Path(libraries[i]['path']).resolve() for i in libraries},
             'Every selected family needs a case')
     return points
 
@@ -155,6 +167,8 @@ def check_report_edges(args, fixtures, receipts):
                    previousState=[0], context=dict(mode='dc', timeSeconds=0, operatingPoint=True))
     request['readBudget'].update(maximumTotalByteCount=size, maximumPageByteCount=min(size, 65536),
                                  maximumPageCount=pages, maximumWorkUnitCount=2 * pages)
+    setup = json.loads(run([args.oracle, library, 0, request['temperatureKelvin'], 2,
+                            'e:all_parameters=1', 'e:setup_only=1'], args.output, 'array-setup', receipts))
     for voltage, selector, expected in [(2, 0, 1.5), (2, 71, 'nan'), (2, 72, 'infinity'), (-11, 73, '-infinity')]:
         label = f'report-{selector}'
         request['localUnknowns'] = [voltage, 0.5, selector]
@@ -163,18 +177,47 @@ def check_report_edges(args, fixtures, receipts):
         message = run([args.cli, 'evaluate', '--request', src, '--output', dst], args.output, label, receipts)
         report = json.loads(dst.read_bytes())
         require(report['succeeded'] and report['prepared']['setupOutcomes'] == ['finishRequested'], label)
+        check_preparation(report['prepared'], setup, label)
         evaluation = report['evaluation']
         vector = next(x['value'] for x in evaluation['operatingPoint'] if x['name'] == 'vector')
         require(vector == dict(kind='realArray', reals=[voltage - 0.5, expected]), label)
         require('setup outcomes: finishRequested' in message, label)
         require(evaluation['outcomes'] == (['stopRequested'] if voltage < 0 else []), label)
         require(('; outcomes: stopRequested' in message) == (voltage < 0), label)
+    check_flag_transport(args, fixtures, receipts, request)
     request['parameters'] = [dict(name='widths', scope='instance', value=vector)]
     save(src := args.output / 'nonfinite-input.json', request)
     dst = args.output / 'nonfinite-input-result.json'
     run([args.cli, 'evaluate', '--request', src, '--output', dst], args.output, 'nonfinite-input', receipts, expected=1)
     rejection = json.loads(dst.read_bytes())
     require(not rejection['succeeded'] and 'evaluation' not in rejection, 'Exceptional input reached evaluation')
+
+
+def check_flag_transport(args, fixtures, receipts, request):
+    # A separate model returns the exact flags it received in its first residual.
+    flags_library = args.output / 'flags.dylib'
+    run(['/usr/bin/clang', '-dynamiclib', '-DCAPABILITY_MODE=4', '-I', fixtures.parents[2] / 'Sources/COSDI/ABI',
+         fixtures / 'capability.c', '-o', flags_library], args.output, 'compile-flags', receipts)
+    size = flags_library.stat().st_size
+    pages = (size + 65535) // 65536
+    request = dict(request, readBudget=dict(request['readBudget']))
+    request.update(libraryPath=str(flags_library), expectedSHA256=digest(flags_library),
+                   expectedByteCount=size, localUnknowns=[2, 0.5, 0])
+    request['readBudget'].update(maximumTotalByteCount=size, maximumPageByteCount=min(size, 65536),
+                                 maximumPageCount=pages, maximumWorkUnitCount=2*pages)
+    for mode in MODES:
+        nodesets = [False, True] if mode in ('dc', 'transientInitialization') else [False]
+        for op, limiting, nodeset in product([False, True], LIMITING, nodesets):
+            label = f'flags-{mode}-{int(op)}-{limiting}-{int(nodeset)}'
+            context = dict(mode=mode, timeSeconds=0, operatingPoint=op, limiting=limiting, nodeset=nodeset)
+            if mode == 'noise':
+                context['noiseFrequencyHz'] = 100
+            request['context'] = context
+            src, dst = args.output / f'{label}.json', args.output / f'{label}-result.json'
+            save(src, request)
+            run([args.cli, 'evaluate', '--request', src, '--output', dst], args.output, label, receipts)
+            observed = json.loads(dst.read_bytes())['evaluation']['f'][0]
+            check_flags(context, observed, label)
 
 
 def verify(args):
@@ -188,8 +231,10 @@ def verify(args):
         run([args.compiler, '--full-residuals', '-O', '1', '--target', 'aarch64-apple-darwin', snapshot,
              '-o', compiled[name]], args.output, f'compile-{name}', receipts)
     library = compiled['capabilities']
+    manifest_digest = digest(args.manifest)
     manifest = json.loads(args.manifest.read_bytes())
-    points = [*capability_points(library), nature_point(compiled['natures']), *family_points(manifest, args.library_ids)]
+    libraries = select(manifest['libraries'], args.library_ids)
+    points = [*capability_points(library), nature_point(compiled['natures']), *family_points(manifest, libraries)]
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         checks = list(pool.map(lambda point: check(point, args, receipts), points))
     # The comparison alone would pass if neither side exercised a capability.
@@ -209,9 +254,11 @@ def verify(args):
     require(all(item['operatingPointCount'] > 0 for item in checks[len(capability_points(library)) + 1:]),
             'Every family declares operating-point values')
     check_report_edges(args, fixtures, receipts)
+    check_images(libraries)
+    require(digest(args.manifest) == manifest_digest, 'Manifest changed')
     summary = {'schema': 'osdi.capability-qualification.v1', 'status': 'passed', 'sourceSHA256': {name: digest(fixtures / f'{name}.va') for name in compiled},
                'compilerSHA256': digest(args.compiler), 'cliSHA256': digest(args.cli), 'oracleSHA256': digest(args.oracle),
-               'manifestSHA256': digest(args.manifest), 'toolSHA256': digest(__file__),
+               'manifestSHA256': manifest_digest, 'toolSHA256': digest(__file__),
                'requiredLibraryIDs': sorted(args.library_ids), 'checks': checks, 'commands': receipts}
     save(args.output / 'verification.json', summary)
     print(json.dumps({'status': 'passed', 'points': len(checks), 'verification': str(args.output / 'verification.json')}))
