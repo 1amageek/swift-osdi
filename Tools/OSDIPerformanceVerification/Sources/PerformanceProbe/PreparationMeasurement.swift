@@ -7,6 +7,10 @@ import OSDIRuntime
 /// One process, one image and one first evaluation before repeated preparations.
 struct PreparationMeasurement: Encodable {
     let descriptor: String
+    /// The index used by both the SDK and the direct callback path.
+    let descriptorIndex: Int
+    /// The digest from the library admitted by the SDK.
+    let imageSHA256: String
     let parameterCount: Int
     let referenceNS: UInt64
     let verifiedLoadNS: UInt64
@@ -67,7 +71,8 @@ struct PreparationMeasurement: Encodable {
               counted.topology == first.topology, counted.jacobianEntries == first.jacobianEntries else {
             throw PerformanceProbe.Failure(detail: "Invalid allocation counter or inconsistent preparation")
         }
-        return Self(descriptor: descriptor.name, parameterCount: first.resolvedParameters.count,
+        return Self(descriptor: descriptor.name, descriptorIndex: descriptor.index,
+                    imageSHA256: library.reference.digest.hexadecimalValue, parameterCount: first.resolvedParameters.count,
                     referenceNS: referenced - start, verifiedLoadNS: loaded - referenced,
                     loadNS: loaded - start, firstPreparationNS: prepared - begin, firstEvaluationNS: evaluated - ready,
                     throughFirstEvaluationNS: evaluated - start, firstCloseNS: closed - evaluated,

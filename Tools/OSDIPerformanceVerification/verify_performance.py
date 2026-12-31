@@ -9,22 +9,25 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'OSDIEvaluationVerification'))
 from build import digest, run, save
-from verify_families import require
+from family_identity import check_images, check_observation, require, select
 
 
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=False)
-    libraries = {item['id']: item for item in json.loads(args.manifest.read_text())['libraries']}
-    require(set(args.library_ids) <= set(libraries), 'The manifest lacks a required family')
-    paths = []
-    for identifier in args.library_ids:
-        fact = libraries[identifier]
-        require(digest(fact['path']) == fact['sha256'], f'{identifier}: artifact identity mismatch')
-        paths.append(fact['path'])
+    manifest, probe = digest(args.manifest), digest(args.probe)
+    libraries = select(json.loads(args.manifest.read_text())['libraries'], args.library_ids)
+    paths = [fact['path'] for fact in libraries.values()]
     receipts, reports, load = [], [], os.getloadavg()
     # One process measures all families, so a slow phase of the host changes few of the runs.
     for index in range(args.runs):
-        reports.append(json.loads(run([args.probe, *paths], args.output, f'run-{index}', receipts)))
+        report = json.loads(run([args.probe, *paths], args.output, f'run-{index}', receipts))
+        require(len(report) == len(paths), 'Wrong sample count')
+        for fact, sample in zip(libraries.values(), report):
+            check_observation(fact, sample)
+            require(sample['library'] == fact['path'], 'Wrong measured path')
+        reports.append(report)
+    check_images(libraries)
+    require(digest(args.manifest) == manifest and digest(args.probe) == probe, 'Measurement inputs changed')
     families, failures = [], []
     for position, identifier in enumerate(args.library_ids):
         own = [report[position] for report in reports]
@@ -43,8 +46,8 @@ def verify(args):
             failures.append(f'{identifier}: the allocation counter missed its control allocation')
     summary = {'schema': 'osdi.performance-qualification.v1', 'status': 'failed' if failures else 'passed',
                'maximumAddedNanoseconds': args.maximum_added_nanoseconds, 'loadAverageBefore': load,
-               'loadAverageAfter': os.getloadavg(), 'manifestSHA256': digest(args.manifest),
-               'probeSHA256': digest(args.probe), 'toolSHA256': digest(__file__),
+               'loadAverageAfter': os.getloadavg(), 'manifestSHA256': manifest,
+               'probeSHA256': probe, 'toolSHA256': digest(__file__),
                'families': families, 'failures': failures, 'commands': receipts}
     save(args.output / 'verification.json', summary)
     print(json.dumps({'status': summary['status'], 'failures': failures,

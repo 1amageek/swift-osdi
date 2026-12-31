@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'OSDIEvaluationVerification'))
 from build import digest, run, save
-from verify_families import require
+from family_identity import check_images, check_observation, require, select
 
 
 def summarize(samples):
@@ -27,26 +27,28 @@ def summarize(samples):
 
 def compare(args):
     args.output.mkdir(parents=True, exist_ok=False)
-    libraries = {entry['id']: entry for entry in json.loads(args.manifest.read_text())['libraries']}
+    manifest = digest(args.manifest)
     probes = {'baseline': args.baseline, 'candidate': args.candidate}
     identities = {label: digest(path) for label, path in probes.items()}
     families = ['bsim', 'cmg', 'img', 'soi101']
     reports = {family: {label: [] for label in probes} for family in families}
     receipts, failures = [], []
-    for family in families:
-        require(digest(libraries[family]['path']) == libraries[family]['sha256'], f'{family}: image mismatch')
+    libraries = select(json.loads(args.manifest.read_text())['libraries'], families)
     load = os.getloadavg()
     for pair in range(args.pairs):
         for family in families:
             for label in (list(probes) if pair % 2 == 0 else list(reversed(probes))):
                 command = [probes[label], '--preparation', libraries[family]['path']]
                 record = json.loads(run(command, args.output, f'{family}-{pair}-{label}', receipts))
+                check_observation(libraries[family], record)
                 require(len(record['repeatedPreparationNS']) == 31 and record['preparationAllocations'] > 0,
                         f'{family}: missing preparations or allocation control')
                 reports[family][label].append(record)
+    check_images(libraries)
+    require(digest(args.manifest) == manifest, 'Manifest changed')
     results = {}
     for family, reports_by_label in reports.items():
-        require(digest(libraries[family]['path']) == libraries[family]['sha256'], f'{family}: image changed')
+
         descriptors = {(item['descriptor'], item['parameterCount'])
                        for samples in reports_by_label.values() for item in samples}
         require(len(descriptors) == 1, f'{family}: inconsistent descriptor')
@@ -60,7 +62,7 @@ def compare(args):
     save(args.output / 'comparison.json', {
         'schema': 'osdi.preparation-comparison.v1', 'status': 'failed' if failures else 'passed',
         'loadAverageBefore': load, 'loadAverageAfter': os.getloadavg(), 'pairs': args.pairs,
-        'manifestSHA256': digest(args.manifest), 'toolSHA256': digest(__file__), 'probeSHA256': identities,
+        'manifestSHA256': manifest, 'toolSHA256': digest(__file__), 'probeSHA256': identities,
         'families': results, 'commands': receipts, 'failures': failures})
     return not failures
 

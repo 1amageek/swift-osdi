@@ -14,6 +14,10 @@ import OSDIRuntime
     struct Report: Codable {
         let library: String
         let descriptor: String
+        /// The index used by both the SDK and the direct callback path.
+        let descriptorIndex: Int
+        /// The digest from the library admitted by the SDK.
+        let imageSHA256: String
         let roundCount: Int
         let evaluationsPerRound: Int
         let directMedianNanoseconds: Double
@@ -113,7 +117,8 @@ import OSDIRuntime
         _ = try run(1); let controlAllocations = allocation_count_stop(); control.deallocate()
         let name = library.descriptors[0].name
         model.close(); try library.close()
-        return Report(library: path, descriptor: name, roundCount: rounds, evaluationsPerRound: count,
+        return Report(library: path, descriptor: name, descriptorIndex: library.descriptors[0].index,
+            imageSHA256: library.reference.digest.hexadecimalValue, roundCount: rounds, evaluationsPerRound: count,
             directMedianNanoseconds: median(abi), sdkMedianNanoseconds: median(sdk),
             addedNanoseconds: median(sdk) - median(abi), allocations: allocations, controlAllocations: controlAllocations)
     }

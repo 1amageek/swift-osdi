@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 from build import digest, save
-from verify_families import require
+from family_identity import check_images, require, select
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / 'Tools'
@@ -66,11 +66,9 @@ def check_symbols(libraries):
 def main(args):
     commit = clean_commit()
     args.output.mkdir(parents=True, exist_ok=False)
+    manifest_digest = digest(args.manifest)
     manifest = json.loads(args.manifest.read_text())
-    libraries = {item['id']: item for item in manifest['libraries'] if item['id'] in FAMILIES}
-    require(set(libraries) == set(FAMILIES), 'The manifest lacks a required family')
-    for identifier, fact in libraries.items():
-        require(digest(fact['path']) == fact['sha256'], f'{identifier}: artifact identity mismatch')
+    libraries = select(manifest['libraries'], FAMILIES)
     symbols = check_symbols(libraries)
 
     cli_build, probe_build = args.scratch / 'cli', args.scratch / 'probe'
@@ -109,15 +107,18 @@ def main(args):
         receipt = args.output / label / 'verification.json'
         value = json.loads(receipt.read_text())
         require(value['status'] == 'passed', f'{label}: status {value["status"]}')
+        require(value['manifestSHA256'] == manifest_digest, f'{label}: manifest changed')
         require(value.get('rejectedRawNoiseCount', 0) == 0, f'{label}: a model gave nonfinite noise')
         results[label] = {'receiptSHA256': digest(receipt), 'schema': value['schema']}
     performance = json.loads((args.output / 'performance/verification.json').read_text())
+    check_images(libraries)
+    require(digest(args.manifest) == manifest_digest, 'Manifest changed during qualification')
     require(clean_commit() == commit, 'The commit changed while the gate ran')
     save(args.output / 'release-gate.json', {
         'schema': 'osdi.release-gate.v1', 'status': 'passed', 'sourceCommit': commit,
         'swiftVersion': subprocess.run([str(args.swift), '--version'], check=True, capture_output=True, text=True,
                                        timeout=60).stdout.strip().splitlines()[0],
-        'compilerSHA256': digest(args.compiler), 'manifestSHA256': digest(args.manifest),
+        'compilerSHA256': digest(args.compiler), 'manifestSHA256': manifest_digest,
         'cliSHA256': digest(cli), 'oracleSHA256': digest(oracle), 'probeSHA256': digest(probe),
         'toolSHA256': digest(__file__), 'models': {name: fact['sha256'] for name, fact in libraries.items()},
         'exportedSymbols': symbols, 'checks': results,
