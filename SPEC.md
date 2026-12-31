@@ -238,3 +238,15 @@ model ABI, request version, or precision profiles.
 The SDK still has no authority to accept a circuit step or certify an interval or a
 history from a point. No change in admission, evidence, rounding or time integration
 is authorized by a faster preparation.
+
+## Qualification and first native inspection
+
+| ID | Owner and admission rule | Required counterexample or comparison |
+|---|---|---|
+| QF-1 | Every selected BSIM family binds a unique manifest ID to its known module name, index zero and exact image digest. Reject duplicate IDs, aliased selected images, missing samples and every inconsistent observation before accepting timing or point evidence. | Relabel BULK as all four families. Also change only a later sample, its index or digest. Both performance tools must refuse. |
+| QF-2 | Check PRE-1 from independent native observations taken after setup and before evaluation. Compare all descriptor metadata including operating points, ordered resolved scopes and values, setup outcomes and ordered diagnostic levels and messages. | Drop the metadata table, corrupt a nested type, change an array element, insert or remove a diagnostic, or omit the final value. Each invalidates the result. |
+| QF-3 | The observer and the CLI use the same evaluation options. Check the entire OSDI flag word derived from the requested context before numerical comparison. | Flip CALC_OP alone. Exercise both settings and observe the actual input flags in a model callback. |
+| OPEN-1 | Reduce native inspection work on a first private image. Preserve the source and file checks of PRF-4, the native loader mode, every ABI and resource check, failure order and owner lifetime. | Compare alternating Release processes per family, with separate native loader and inspection intervals. Include the first result. Retain slow observations and distinguish SDK cost from system loader latency. |
+
+These checks qualify the declared cases only. All input, history, precision and
+independent circuit obligations of the caller remain unchanged.
