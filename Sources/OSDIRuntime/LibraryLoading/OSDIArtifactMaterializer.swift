@@ -27,8 +27,25 @@ internal struct OSDIArtifactMaterializer {
                 let directory = try await stage(intent, source: source)
                 try Self.keep(directory, as: file, reference: intent.expectedReference)
             } else {
-                try await copy(intent, source: source, to: nil)
-                try Self.admitKept(file, reference: intent.expectedReference)
+                // The child owns its descriptor and hash buffer. Joining the child never
+                // substitutes for the source session's terminal receipt or close.
+                async let check = Self.checkKept(file, reference: intent.expectedReference)
+                do { try await copy(intent, source: source, to: nil) }
+                catch {
+                    // A source refusal still owns the primary error. A concurrent
+                    // descriptor close failure must survive the join as well.
+                    if case .failure(let verification) = await check {
+                        switch verification {
+                        case .cleanup, .io(operation: "closeVerifiedImage", code: _):
+                            throw .cleanup(primary: error, secondary: verification)
+                        default: break
+                        }
+                    }
+                    throw error
+                }
+                let result = await check
+                let generation = try result.get()
+                try Self.recheck(file, generation: generation, reference: intent.expectedReference)
             }
             return OSDIStagedImage(file: file, removableDirectory: nil)
         }
@@ -41,10 +58,20 @@ internal struct OSDIArtifactMaterializer {
     /// Gives the verified private file its kept name and removes the private directory.
     private static func keep(_ directory: URL, as file: URL, reference: ArtifactReference) throws(OSDIError) {
         let staged = directory.appendingPathComponent(fileName)
-        let code = staged.path.withCString { from in file.path.withCString { to in link(from, to) == 0 ? 0 : errno } }
+        let code = staged.path.withCString { from in
+            file.path.withCString { to -> Int32 in
+                #if canImport(Darwin)
+                // Publish the verified inode in one operation on volumes with exclusive rename.
+                if renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 { return 0 }
+                if errno != ENOTSUP && errno != EOPNOTSUPP { return errno }
+                #endif
+                // No exclusive rename capability. The same no-replace contract holds for link.
+                return link(from, to) == 0 ? 0 : errno
+            }
+        }
         var failure: OSDIError?
         if code == EEXIST {
-            do { try admitKept(file, reference: reference) } catch { failure = error }
+            do { _ = try admitKept(file, reference: reference) } catch { failure = error }
         } else if code != 0 {
             failure = .io(operation: "keepStagedFile", code: code)
         }
@@ -53,8 +80,30 @@ internal struct OSDIArtifactMaterializer {
         if let failure { throw failure }
     }
 
+    /// Captures a typed result for the structured child. The source failure remains primary.
+    private static func checkKept(_ file: URL, reference: ArtifactReference)
+        -> Result<OSDIStagedImageVerifier.Generation, OSDIError> {
+        do { return .success(try admitKept(file, reference: reference)) }
+        catch { return .failure(error) }
+    }
+
+    /// Requires the same verified file after the last source callback.
+    private static func recheck(_ file: URL, generation: OSDIStagedImageVerifier.Generation,
+                                reference: ArtifactReference) throws(OSDIError) {
+        guard !Task.isCancelled else { throw .cancelled }
+        guard let current = try status(of: file) else { throw .io(operation: "inspectKeptCopy", code: ENOENT) }
+        if generation.matches(current) { return }
+        if generation.lostPublicationLink(current) {
+            _ = try admitKept(file, reference: reference)
+            return
+        }
+        throw .host(operation: "admitKeptCopy",
+                    underlying: OSDIKeptCopyError(path: file.path, reason: .contentMismatch))
+    }
+
     /// Verifies a file that an earlier load kept, without changing it.
-    private static func admitKept(_ file: URL, reference: ArtifactReference) throws(OSDIError) {
+    private static func admitKept(_ file: URL, reference: ArtifactReference) throws(OSDIError)
+        -> OSDIStagedImageVerifier.Generation {
         func refuse(_ reason: OSDIKeptCopyError.Reason) -> OSDIError {
             .host(operation: "admitKeptCopy", underlying: OSDIKeptCopyError(path: file.path, reason: reason))
         }
@@ -63,7 +112,7 @@ internal struct OSDIArtifactMaterializer {
         guard status.st_uid == geteuid() else { throw refuse(.ownedByAnotherUser) }
         guard status.st_mode & 0o222 == 0 else { throw refuse(.writable) }
         guard UInt64(exactly: status.st_size) == reference.byteCount else { throw refuse(.contentMismatch) }
-        do { try OSDIStagedImageVerifier.verify(file, reference: reference) }
+        do { return try OSDIStagedImageVerifier.verifiedGeneration(file, reference: reference) }
         catch {
             if case .identityMismatch = error { throw refuse(.contentMismatch) }
             throw error

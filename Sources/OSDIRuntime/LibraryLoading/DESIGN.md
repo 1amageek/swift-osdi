@@ -29,28 +29,18 @@ shared owner Mutex -> open/closing/closed/close-failed + lease count
 
 ### Kept copies
 
-`OSDIStagedCopyRetention` selects the lifetime of the private file. `.untilClose`
-is the default. `.kept` leaves one file for each content identity, because macOS
-checks a new native file at its first load, and that check costs more than the rest
-of the load.
-
-```text
-source session -> all pages read, final receipt matches the requested ID
-  -> <parent>/osdi-sha256-<digest>.osdi exists?
-       no  -> private staging as above -> link(2) under the kept name
-              (another process was first -> use its file) -> remove private directory
-       yes -> write nothing
-  -> admit the kept file: regular file, owned by this user, no write permission,
-     size and SHA256 equal to the requested ID -> COSDI open
-```
+`OSDIStagedCopyRetention` selects the file lifetime. The default `.untilClose`
+removes the private image on unload. A `.kept` load uses a protected file named
+`osdi-sha256-<digest>.osdi` in the caller's trusted directory. See
+[admission on reuse](#admission-on-reuse) for publication and verification.
 
 | Property | Contract |
 |---|---|
 | Source | Read and verified completely at each load, also if a kept file exists |
-| Publication | `link` is atomic and refuses an existing name, so no process sees a partial file |
-| Admission | Runs before each native open; a file that this load just linked was verified as the private file |
+| Publication | Exclusive rename or atomic link refuses an existing name |
+| Admission | Every native open uses the independently verified private inode or a fully checked winner |
 | Refusal | `OSDIKeptCopyError` in `OSDIError.host`, with the path and the reason. The loader never repairs, replaces or bypasses a refused file |
-| Close | Unloads the image and leaves the file. The application can delete the file at any time |
+| Close | Unloads the image and leaves the file. The application controls removal after all users close |
 | Same process | Libraries with one kept file share one native image. The dynamic loader counts the opens, and model and instance storage stay separate. The image has one limit table, so every load must choose the same `limitFunctions`; another choice fails and changes nothing |
 | Parent directory | The caller selects a directory that other users cannot change, as for private staging |
 
@@ -145,3 +135,37 @@ foreign evaluation must retain a lease and avoid executing callbacks under Mutex
 Release compatibility verifies an actual external consumer link and model execution,
 including its reference to `OSDIStorageLease` metadata; target compilation alone
 cannot establish that the descriptor is exported.
+
+## Admission on reuse
+
+    absent -> exclusive private staging -> protect, hash, close -> publish once
+                existing winner -> admit winner independently
+    present -> bounded source read + receipt + close  ─┐
+            -> independently hash protected file      ├─ join -> recheck name -> COSDI
+               and close its descriptor              ─┘
+
+The miss keeps the existing byte contract. On macOS use exclusive rename to
+publish the verified inode without a transient second name on supporting
+volumes. The existing atomic link algorithm remains the publication mechanism
+on volumes without exclusive rename. A collision never replaces the existing
+file. Only the owner removes its private staging directory. Failure may leave
+a fully verified byte image. A later loader always applies fresh native checks.
+
+A hit starts one structured child for the existing verifier. Only an immutable
+generation observation crosses the join. No buffers, descriptor, native handle
+or source lease escape a verifier. The existing 1 MiB maximum verifier buffer
+can now coexist with the source page and the source's own digest buffer.
+Source failure takes precedence as in the sequential implementation. Join
+the child even on cancellation. Check the name again after source termination
+against device, inode, owner, mode, size, modification and change timestamps.
+Any change invalidates that observation. Overlapping link publication can change
+the link count. A multiply linked observation requires fresh final validation
+when its generation changes. Never infer a digest from a stat result.
+The trusted directory and native model assumptions remain in force.
+
+| State | Lifetime and synchronization | Failure |
+|---|---|---|
+| Candidate | one loader until publication or removal | preserve copy, publication and cleanup errors |
+| Kept file | one protected file per digest, filesystem arbitration | no overwrite, repair or deletion of refused content |
+| Verification | task-local hash and generation per acquisition | source failure, file failure, changed name or cancellation prevents native open |
+| Library and models | existing owner Mutex and counted leases | existing close, retry, conflicting limit binding and isolation rules |

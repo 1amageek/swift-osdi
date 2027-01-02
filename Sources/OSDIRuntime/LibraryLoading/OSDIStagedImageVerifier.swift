@@ -14,21 +14,53 @@ package enum OSDIStagedImageVerifier {
 
     /// Finishes checking and closing the file before the caller can use its path.
     package static func verify(_ file: URL, reference: ArtifactReference) throws(OSDIError) {
+        _ = try verifiedGeneration(file, reference: reference)
+    }
+
+    /// An immutable file identity observed through the verified descriptor and the final name.
+    struct Generation: Sendable {
+        fileprivate let observed: stat
+
+        /// Rechecks the verified name after joining a concurrent source session.
+        func matches(_ current: stat) -> Bool {
+            OSDIStagedImageVerifier.matches(observed, current)
+                && OSDIStagedImageVerifier.sameChangeTime(observed, current)
+        }
+
+        /// The link-based publisher may have just removed its private name.
+        func lostPublicationLink(_ current: stat) -> Bool {
+            observed.st_nlink > 1 && current.st_nlink < observed.st_nlink
+                && OSDIStagedImageVerifier.matches(observed, current)
+        }
+    }
+
+    /// Returns evidence only after closing the verified descriptor successfully.
+    static func verifiedGeneration(_ file: URL, reference: ArtifactReference) throws(OSDIError) -> Generation {
         guard reference.digest.algorithm == .sha256 else { throw .unsupportedDigest }
         guard reference.byteCount > 0 else { throw .invalidRange }
         guard !Task.isCancelled else { throw .cancelled }
         let path = file.path
         let fd = path.withCString { open($0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) }
         guard fd >= 0 else { throw .io(operation: "openStagedImage", code: errno) }
-        var failure: OSDIError?
-        do { try check(fd, path: path, reference: reference) }
-        catch { failure = error }
+        let result: Result<Generation, OSDIError>
+        do { result = .success(try check(fd, path: path, reference: reference)) }
+        catch { result = .failure(error) }
         if close(fd) != 0 {
             let secondary = OSDIError.io(operation: "closeVerifiedImage", code: errno)
-            if let failure { throw .cleanup(primary: failure, secondary: secondary) }
+            if case .failure(let primary) = result { throw .cleanup(primary: primary, secondary: secondary) }
             throw secondary
         }
-        if let failure { throw failure }
+        return try result.get()
+    }
+
+    /// Detects changes even when a writer restores the modification date.
+    private static func sameChangeTime(_ before: stat, _ after: stat) -> Bool {
+        #if canImport(Darwin)
+        let a = before.st_ctimespec, b = after.st_ctimespec
+        #else
+        let a = before.st_ctim, b = after.st_ctim
+        #endif
+        return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec
     }
 
     /// Compares the identity observed before and after reading the descriptor.
@@ -44,7 +76,7 @@ package enum OSDIStagedImageVerifier {
     }
 
     /// Requires the same protected regular file for the entire read and at the final name.
-    private static func check(_ fd: Int32, path: String, reference: ArtifactReference) throws(OSDIError) {
+    private static func check(_ fd: Int32, path: String, reference: ArtifactReference) throws(OSDIError) -> Generation {
         var before = stat(), after = stat(), named = stat()
         guard fstat(fd, &before) == 0 else { throw .io(operation: "inspectStagedImage", code: errno) }
         guard before.st_mode & S_IFMT == S_IFREG, before.st_mode & 0o222 == 0,
@@ -60,6 +92,8 @@ package enum OSDIStagedImageVerifier {
         }
         guard matches(before, after), matches(after, named) else { throw .identityMismatch }
         guard !Task.isCancelled else { throw .cancelled }
+        // Include the entire hash interval in the later change-time check.
+        return Generation(observed: before)
     }
 
     /// Feeds one exclusively owned buffer to the existing synchronous digest session.

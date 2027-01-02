@@ -437,6 +437,84 @@ struct OSDIRuntimeTests {
         #expect(try fixtures.lifetime("valid_two") == before)
     }
 
+    /// A retained image never grants a fresh native admission on its own.
+    @Test
+    func keptImageRequiresSourceTerminationAndFreshLimits() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        let input = try ArtifactInput(copying: fixtures.library("valid_two"), stagedCopyRetention: .kept)
+        let normal = try limits()
+        try await input.loader.load(input.intent, source: input.root, limits: normal).close()
+        let before = try fixtures.lifetime("valid_two")
+        let number = try fileNumber(input.keptFile)
+        for failRead in [true, false] {
+            let source = FaultSource(base: input.root, readFailure: failRead, closeFailure: true)
+            do {
+                try await input.loader.load(input.intent, source: source, limits: normal).close()
+                Issue.record("Failed source session reached native admission")
+            } catch {
+                if failRead {
+                    guard case .cleanup(let read, let close) = error else { throw error }
+                    expectReadFailure(read)
+                    expectCloseFailure(close)
+                } else { expectCloseFailure(error) }
+            }
+        }
+        #expect(try fixtures.lifetime("valid_two") == before)
+        let tight = try OSDILoadLimits(maximumDescriptors: 1, maximumMetadataBytes: normal.maximumMetadataBytes,
+                                       maximumStorageBytes: normal.maximumStorageBytes)
+        do {
+            try await input.loader.load(input.intent, source: input.root, limits: tight).close()
+            Issue.record("Previously admitted descriptor count bypassed a tighter limit")
+        } catch {
+            guard case .native(let issue) = error else { throw error }
+            #expect(issue.field == "descriptor_count")
+        }
+        try await input.loader.load(input.intent, source: input.root, limits: normal).close()
+        #expect(try fileNumber(input.keptFile) == number)
+        try await input.root.close().wait()
+    }
+
+    /// A source callback can finish after the concurrent hash and before native open.
+    @Test
+    func keptAcquisitionRechecksTheNameAfterSourceClose() async throws {
+        let fixtures = try await OSDIFixtureCache.shared.fixtures()
+        for cancel in [false, true] {
+            let input = try ArtifactInput(copying: fixtures.library("valid_two"), stagedCopyRetention: .kept)
+            let normal = try limits()
+            try await input.loader.load(input.intent, source: input.root, limits: normal).close()
+            let before = try fixtures.lifetime("valid_two")
+            let file = input.keptFile
+            let number = try fileNumber(file)
+            let source = FaultSource(base: input.root, readFailure: false, closeFailure: false) {
+                if cancel {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                } else {
+                    var bytes = try Data(contentsOf: file)
+                    bytes[bytes.count - 1] ^= 1
+                    try bytes.write(to: file, options: .atomic)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: file.path)
+                }
+            }
+            let acquisition = Task {
+                try await input.loader.load(input.intent, source: source, limits: normal).close()
+            }
+            do {
+                try await acquisition.value
+                Issue.record("Invalidated image reached native admission")
+            } catch let error as OSDIError {
+                if cancel {
+                    guard case .cancelled = error else { throw error }
+                } else {
+                    guard case .host("admitKeptCopy", let cause as OSDIKeptCopyError) = error else { throw error }
+                    #expect(cause.reason == .contentMismatch || cause.reason == .writable)
+                    #expect(try fileNumber(file) != number)
+                }
+            }
+            #expect(try fixtures.lifetime("valid_two") == before)
+            try await input.root.close().wait()
+        }
+    }
+
     private func fileNumber(_ url: URL) throws -> UInt64 {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         return try #require(attributes[.systemFileNumber] as? UInt64)
@@ -613,8 +691,10 @@ struct OSDIRuntimeTests {
         let base: any ArtifactAccessing
         let readFailure: Bool
         let closeFailure: Bool
+        var afterClose: (@Sendable () throws -> Void)? = nil
         func open(_ intent: ArtifactAccessIntent) async throws(ArtifactAccessError) -> any ArtifactReadSession {
-            FaultSession(base: try await base.open(intent), readFailure: readFailure, closeFailure: closeFailure)
+            FaultSession(base: try await base.open(intent), readFailure: readFailure, closeFailure: closeFailure,
+                         afterClose: afterClose)
         }
     }
 
@@ -624,8 +704,11 @@ struct OSDIRuntimeTests {
         let closeFailure: Bool
         var identity: ArtifactAccessSessionIdentity { base.identity }
         var expectedReference: ArtifactReference { base.expectedReference }
-        init(base: any ArtifactReadSession, readFailure: Bool, closeFailure: Bool) {
+        let afterClose: (@Sendable () throws -> Void)?
+        init(base: any ArtifactReadSession, readFailure: Bool, closeFailure: Bool,
+             afterClose: (@Sendable () throws -> Void)?) {
             self.base = base; self.readFailure = readFailure; self.closeFailure = closeFailure
+            self.afterClose = afterClose
         }
         func readPage(_ request: ArtifactReadPageRequest) async throws(ArtifactAccessError) -> ArtifactReadPage {
             if readFailure { throw .readFailed(reason: "fixture read failure") }
@@ -633,17 +716,26 @@ struct OSDIRuntimeTests {
         }
         func close() async -> any ArtifactAccessTermination {
             let termination = await base.close()
-            return closeFailure ? FaultTermination(base: termination) : termination
+            return FaultTermination(base: termination, closeFailure: closeFailure, afterClose: afterClose)
         }
     }
 
     private final class FaultTermination: ArtifactAccessTermination {
         let base: any ArtifactAccessTermination
+        let closeFailure: Bool
+        let afterClose: (@Sendable () throws -> Void)?
         var sessionIdentity: ArtifactAccessSessionIdentity { base.sessionIdentity }
-        init(base: any ArtifactAccessTermination) { self.base = base }
+        init(base: any ArtifactAccessTermination, closeFailure: Bool, afterClose: (@Sendable () throws -> Void)?) {
+            self.base = base
+            self.closeFailure = closeFailure
+            self.afterClose = afterClose
+        }
         func wait() async throws(ArtifactAccessTerminationError) -> ArtifactAccessTerminationReceipt {
-            _ = try await base.wait()
-            throw .cleanupFailed(reason: "fixture close failure")
+            let receipt = try await base.wait()
+            if closeFailure { throw .cleanupFailed(reason: "fixture close failure") }
+            do { try afterClose?() }
+            catch { throw .cleanupFailed(reason: String(describing: error)) }
+            return receipt
         }
     }
 }
