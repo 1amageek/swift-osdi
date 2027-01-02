@@ -330,14 +330,52 @@ temperature can change the prepared topology.
 F/Q have raw node length N, including collapsed raw nodes. The Jacobian has one conductance
 and one capacitance for each entry of `OSDIPreparedModel.jacobianEntries`; every other
 position is zero. Several prepared models can share one library
-and can be evaluated at the same time. `OSDINativeLibraryLoader(stagedCopyRetention: .kept)`
-leaves the verified model file for later loads, which skip the first-load check of macOS. `nextState` is a candidate, with no implicit acceptance.
+and can be evaluated at the same time. `nextState` is a candidate, with no implicit acceptance.
 Workspace limits exclude mapped libraries, Swift/report serialization and total
 RSS. Ordinary JSON canonicalizes signed zero; API comparisons preserve its bits.
 
+### Keeping verified images across processes
+
+By default a command removes its private image at close. To keep one protected
+file per model SHA-256, append `--image-directory DIR` to `inspect`, `evaluate`
+or `precision`. Use a dedicated, existing absolute directory owned by the caller
+with mode 0700. Keep requests, original libraries and reports outside it. A
+first evaluation creates the image directly. An earlier inspection is optional.
+For precision, select the same directory as `stagingParentDirectory`. Only the
+model is retained. The worker still has a private lifetime.
+
+```sh
+images="$PWD/model-images"
+mkdir -m 700 "$images"
+osdi evaluate --request point-request.json --output first.json --image-directory "$images"
+osdi evaluate --request point-request.json --output second.json --image-directory "$images"
+```
+
+The SDK equivalent is `OSDINativeLibraryLoader(stagingParentDirectory: directory,
+stagedCopyRetention: .kept)`. Every load reads the whole source and independently
+checks the file and native ABI. A corrupt kept file fails the load. The caller
+controls disk usage and removal after all users close. Never change the directory
+or its contents during use. A kept file conveys no model state or qualification.
+
+For four independent requests named by family, set `REQUESTS`, `OUTPUT` and
+`IMAGES` to separate absolute directories. With `osdi` on PATH, a caller can
+bound simultaneous new processes to four and wait for the whole group.
+
+```sh
+export REQUESTS OUTPUT IMAGES
+printf '%s\0' bsim cmg img soi101 | xargs -0 -n 1 -P 4 sh -c '
+  exec osdi evaluate --request "$REQUESTS/$1.json" --output "$OUTPUT/$1.json" \
+    --image-directory "$IMAGES"
+' worker
+```
+
+Check the group status and all four reports. Keep dependent steps in history
+order. For multiple evaluations of a live model, retain its library and prepared
+model in the SDK. See [measurements](Tools/OSDIPerformanceVerification/DESIGN.md#native-image-measurements).
+
 ## Optional precision and model qualification
 
-Precision requests use `--precision-request`. Schema `1` profile
+Use `osdi precision --request INPUT --output REPORT`. Schema `1` profile
 `stateless-precision-v1` selects `snapshot` or `evaluate`. Schema `2` profile
 `stateless-smooth-box-v2` selects `enclose`, with lower/upper normalized high/low
 vectors and same-mode endpoint contexts. Vector JSON carries both `values` and

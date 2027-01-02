@@ -6,7 +6,7 @@ import OSDIContracts
 import OSDIRuntime
 
 enum OSDIEvaluateCommand {
-    static func run(arguments args: [String]) async -> Bool {
+    static func run(arguments args: [String], images: OSDIImageDirectory) async -> Bool {
         var output: URL?
         var request: OSDIEvaluateRequest?
         var binding: OSDIEvaluateReport.Binding?
@@ -20,7 +20,7 @@ enum OSDIEvaluateCommand {
             let decoded = try OSDIRequestFormat.decode(OSDIEvaluateRequest.self, from: bytes,
                                                        supporting: OSDIEvaluateRequest.supportedSchemaVersion)
             request = decoded
-            let report = try await execute(decoded, binding: binding!)
+            let report = try await execute(decoded, binding: binding!, images: images)
             try save(report, to: output!)
             if decoded.operation == "prepare" {
                 print("OSDI preparation passed; topology and parameter facts only" + summary(report.prepared?.setupOutcomes))
@@ -61,7 +61,7 @@ enum OSDIEvaluateCommand {
     }
 
     private static func execute(_ request: OSDIEvaluateRequest,
-                                binding: OSDIEvaluateReport.Binding) async throws -> OSDIEvaluateReport {
+                                binding: OSDIEvaluateReport.Binding, images: OSDIImageDirectory) async throws -> OSDIEvaluateReport {
         let options = try request.preparationOptions()
         let file = URL(fileURLWithPath: request.libraryPath).standardizedFileURL
         let reference = try ArtifactReference(
@@ -86,7 +86,9 @@ enum OSDIEvaluateCommand {
             let l = request.limits
             let limits = try OSDILoadLimits(maximumDescriptors: l.maximumDescriptors,
                 maximumMetadataBytes: l.maximumMetadataBytes, maximumStorageBytes: l.maximumStorageBytes)
-            let library = try await OSDINativeLibraryLoader(limitFunctions: request.selectedLimitFunctions()).load(intent, source: source, limits: limits)
+            let functions = try request.selectedLimitFunctions()
+            let loader = try images.loader(limitFunctions: functions)
+            let library = try await loader.load(intent, source: source, limits: limits)
             do {
                 report = try evaluate(request, binding: binding, library: library, options: options)
             } catch { failure = error }

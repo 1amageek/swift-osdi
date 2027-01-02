@@ -7,7 +7,7 @@ import OSDIRuntime
 
 /// Host serialization adapter for the existing precision owner; no solver or numeric fallback.
 enum OSDIEvaluatePrecisionCommand {
-    static func run(requestPath: String, outputPath: String) async -> Bool {
+    static func run(requestPath: String, outputPath: String, images: OSDIImageDirectory) async -> Bool {
         var requestBinding: OSDIEvaluateReport.Binding?
         var rangeRequest = false
         do {
@@ -16,7 +16,7 @@ enum OSDIEvaluatePrecisionCommand {
             let request = try JSONDecoder().decode(OSDIEvaluatePrecisionRequest.self, from: bytes)
             rangeRequest = request.isRange
             try request.validate()
-            let result = try await execute(request, binding: requestBinding!)
+            let result = try await execute(request, binding: requestBinding!, images: images)
             try save(result, path: URL(fileURLWithPath: outputPath), maximum: request.maximumReportBytes)
             print(request.isRange ? "OSDI smooth-box enclosure passed; local F/Q/G/C bounds only" : request.operation == "snapshot" ? "OSDI precision snapshot passed; program/setup admission only" : "OSDI precision evaluation passed; enclosed F/delta-Q and inexact G/C only")
             return true
@@ -59,7 +59,8 @@ enum OSDIEvaluatePrecisionCommand {
                 maximumTotalByteCount: budget.maximumTotalByteCount, maximumPageCount: budget.maximumPageCount,
                 maximumWorkUnitCount: budget.maximumWorkUnitCount, maximumDurationNanoseconds: budget.maximumDurationNanoseconds))
     }
-    private static func execute(_ request: OSDIEvaluatePrecisionRequest, binding: OSDIEvaluateReport.Binding) async throws -> OSDIEvaluatePrecisionReport {
+    private static func execute(_ request: OSDIEvaluatePrecisionRequest, binding: OSDIEvaluateReport.Binding,
+                                images: OSDIImageDirectory) async throws -> OSDIEvaluatePrecisionReport {
         let modelFile = URL(fileURLWithPath: request.model.libraryPath).standardizedFileURL
         let workerFile = URL(fileURLWithPath: request.worker.path).standardizedFileURL
         let rootID = try ArtifactRootID(rawValue: "osdi-evaluate-precision-model")
@@ -73,7 +74,8 @@ enum OSDIEvaluatePrecisionCommand {
                     byteCount: request.model.expectedByteCount, descriptor: .init(role: .input, kind: .model, format: .init(rawValue: "osdi")))
                 let limits = request.model.limits
                 let staging = URL(fileURLWithPath: request.stagingParentDirectory, isDirectory: true)
-                let library = try await OSDINativeLibraryLoader(stagingParentDirectory: staging).load(
+                let loader = try images.loader(stagingParent: staging)
+                let library = try await loader.load(
                     intent(reference, file: modelFile, root: rootID, budget: request.model.readBudget), source: modelSource,
                     limits: OSDILoadLimits(maximumDescriptors: limits.maximumDescriptors, maximumMetadataBytes: limits.maximumMetadataBytes,
                         maximumStorageBytes: limits.maximumStorageBytes))

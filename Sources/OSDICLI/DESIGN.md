@@ -53,3 +53,21 @@ persists and reloads success/refusal reports, checks exit status and exact input
 binding, exercises real precision IPC and confirms output storage cleanup. The
 public consumer verifies the same point API and CLI output. The root package's
 next-major migration contract owns removal of the old executable names.
+
+## Explicit model storage
+
+The optional trailing pair `--image-directory DIR` selects an existing absolute
+directory owned by the caller with owner-only access. The caller protects the
+parent path from replacement and keeps reports outside the image directory.
+Reject a symlink as the final directory, a conflicting output location, and
+a precision staging directory other than the one in the request. No inferred
+cache location. Inspect, evaluate (including prepare) and precision all pass
+the same policy to the native model loader. The worker uses its original
+private materializer. JSON identities and numerical inputs remain unchanged.
+
+Use independent processes with bounded caller parallelism for independent
+models. One request can directly evaluate while populating an empty directory.
+A separate inspect can populate it earlier, in which case its cost belongs to
+preparation. Retain each command's exit and report. No batch succeeds if any
+command fails. Image storage outlives every individual command and the caller
+removes files only after users have drained.

@@ -2,7 +2,7 @@ import Foundation
 
 @main
 enum OSDICLIEntry {
-    private static let usage = "Usage: osdi <inspect|evaluate|precision> --request REQUEST.json --output REPORT.json"
+    private static let usage = "Usage: osdi <inspect|evaluate|precision> --request REQUEST.json --output REPORT.json [--image-directory DIR]"
 
     private struct Failure: Encodable {
         let succeeded = false
@@ -20,20 +20,23 @@ enum OSDICLIEntry {
               ["inspect", "evaluate", "precision"].contains(command) else {
             fail("Expected inspect, evaluate or precision. " + usage)
         }
-        let options = Array(arguments.dropFirst())
+        var options = Array(arguments.dropFirst())
         if options == ["--help"] {
-            print("Usage: osdi \(command) --request REQUEST.json --output REPORT.json")
+            print("Usage: osdi \(command) --request REQUEST.json --output REPORT.json [--image-directory DIR]")
             return
         }
+        let images: OSDIImageDirectory
+        do { images = try OSDIImageDirectory(arguments: &options) }
+        catch { fail("Invalid image directory (\(error)). " + usage) }
         let succeeded: Bool
         switch command {
-        case "inspect": succeeded = await OSDIInspectCommand.run(arguments: options)
-        case "evaluate": succeeded = await OSDIEvaluateCommand.run(arguments: options)
+        case "inspect": succeeded = await OSDIInspectCommand.run(arguments: options, images: images)
+        case "evaluate": succeeded = await OSDIEvaluateCommand.run(arguments: options, images: images)
         default:
             guard options.count == 4, options[0] == "--request", options[2] == "--output" else {
                 fail("Expected --request PATH --output PATH for precision")
             }
-            succeeded = await OSDIEvaluatePrecisionCommand.run(requestPath: options[1], outputPath: options[3])
+            succeeded = await OSDIEvaluatePrecisionCommand.run(requestPath: options[1], outputPath: options[3], images: images)
         }
         if !succeeded { exit(1) }
     }

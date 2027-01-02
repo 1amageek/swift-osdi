@@ -8,7 +8,7 @@ import OSDIRuntime
 enum OSDIInspectCommand {
     private enum Failure: Error { case arguments, report }
 
-    static func run(arguments args: [String]) async -> Bool {
+    static func run(arguments args: [String], images: OSDIImageDirectory) async -> Bool {
         var output: URL?
         var request: OSDIInspectRequest?
         do {
@@ -17,7 +17,7 @@ enum OSDIInspectCommand {
             let decoded = try OSDIRequestFormat.decode(OSDIInspectRequest.self,
                 from: Data(contentsOf: URL(fileURLWithPath: args[1])), supporting: OSDIInspectRequest.supportedSchemaVersion)
             request = decoded
-            let report = try await execute(decoded)
+            let report = try await execute(decoded, images: images)
             try save(report, to: output!)
             print("OSDI admission passed: \(report.descriptors?.count ?? 0) descriptors; no model evaluation")
         } catch {
@@ -37,7 +37,7 @@ enum OSDIInspectCommand {
         return true
     }
 
-    private static func execute(_ request: OSDIInspectRequest) async throws -> OSDIInspectReport {
+    private static func execute(_ request: OSDIInspectRequest, images: OSDIImageDirectory) async throws -> OSDIInspectReport {
         let file = URL(fileURLWithPath: request.libraryPath).standardizedFileURL
         let digest = try ContentDigest(algorithm: .sha256, hexadecimalValue: request.expectedSHA256)
         let reference = try ArtifactReference(digest: digest, byteCount: request.expectedByteCount,
@@ -59,7 +59,8 @@ enum OSDIInspectCommand {
             let l = request.limits
             let limits = try OSDILoadLimits(maximumDescriptors: l.maximumDescriptors,
                 maximumMetadataBytes: l.maximumMetadataBytes, maximumStorageBytes: l.maximumStorageBytes)
-            let library = try await OSDINativeLibraryLoader().load(intent, source: source, limits: limits)
+            let loader = try images.loader()
+            let library = try await loader.load(intent, source: source, limits: limits)
             report = OSDIInspectReport(succeeded: true, expectedSHA256: reference.digest.hexadecimalValue,
                 expectedByteCount: reference.byteCount, descriptorStride: library.descriptorStride,
                 descriptors: library.descriptors.map(OSDIInspectReport.Descriptor.init),
