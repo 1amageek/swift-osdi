@@ -119,6 +119,7 @@ def verify(args):
         require({'bsim', 'cmg', 'img', 'soi'}.issubset(identifiers),
                 'The default profile requires the four baseline families; select --library-ids for other entries.')
     libraries = select(manifest['libraries'], identifiers)
+    storage = ['--image-directory', args.image_directory] if args.image_directory else []
     required_families = set(libraries)
     points = [point for point in manifest['cases']
               if any(device['library'] in required_families for device in point['input']['devices'])]
@@ -188,7 +189,7 @@ def verify(args):
             request_path = args.output/(label + '-request.json')
             report_path = args.output/(label + '-report.json')
             save(request_path, request)
-            run([args.cli, 'evaluate', '--request', request_path, '--output', report_path],
+            run([args.cli, 'evaluate', '--request', request_path, '--output', report_path, *storage],
                 args.output, label + '-cli', receipts, expected=1 if rejected_noise else 0)
             # Verify the saved bytes through a fresh read, including the exact request binding.
             report = json.loads(report_path.read_bytes())
@@ -270,6 +271,7 @@ if __name__ == '__main__':
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--oracle', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--image-directory', type=Path, help='Explicit private directory for verified BSIM images')
     parser.add_argument('--library-ids', nargs='+',
                         help='Explicit real-model library IDs; defaults to the retained baseline matrix plus advertised SOI 101')
     verify(parser.parse_args())

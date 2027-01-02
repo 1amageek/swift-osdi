@@ -207,3 +207,114 @@ in every 1,000-evaluation sample. Repeated preparation was 1.2–3.3% slower
 than c7ae3c5 in this series. Against 3.0.0, the 32-pair preparation comparison
 retained an 8.1–9.7% reduction for the first preparation and 38.1–40.5% for
 repeated preparations across the four families.
+
+## First use and reuse protocol
+
+For IMG-4 measure real Release commands, from process launch through report
+write and exit. Use the same requests, native bytes, options and host and
+alternate the order. Separate four serial private loads, serial first kept
+loads, serial kept hits, concurrent first kept loads and concurrent kept hits.
+Use fresh directories per pair and one process per independent model. Reuse
+the same inode only on hits. Include every slow sample and record spread.
+Time neither oracle comparison nor receipt validation inside a command group.
+Also compare old and new SDK probes in separate processes on identical kept
+files to isolate scheduling of the two checks. Filesystem caches may be warm.
+
+Before adoption, compare actual command reports byte for byte, including the
+first evaluation, and bind all families to exact images. Repeat the entire
+ordinary matrix with the independent observer outside timing. Keep the default
+private release gate independent. These tests cannot establish circuit coverage.
+
+## Native image measurements
+
+On Apple arm64 macOS 27.2.1, Swift 6.4.3 Release, the input manifest SHA-256
+was `1e8cad79a452c2b14ddae772ed65299e71d0980774ed45a880dc2c17bae0b86d`.
+This local experiment compares the verified image change with the existing
+kept mode at `02dae75`. New means a new file and a new process. Source data
+and OS caches can be warm. The first command creates its own image. No
+preload, discarded first sample, or cached numerical output is involved.
+
+### Attribution
+
+A separate control timed only the first `dlopen(RTLD_NOW | RTLD_LOCAL)`
+in a process, followed by symbol lookup and close outside the interval.
+Each protected new copy or APFS clone was checked against its manifest
+before starting the process. Other processes opened the same file before
+and after a rename. Medians of ten trials per family in milliseconds follow.
+
+| Family | New file | New clone | Same file | Renamed same file |
+|---|---:|---:|---:|---:|
+| BULK | 45.49 | 46.58 | 0.343 | 0.336 |
+| CMG | 46.34 | 46.20 | 0.286 | 0.284 |
+| IMG | 43.04 | 42.90 | 0.231 | 0.240 |
+| SOI 101 | 69.12 | 69.14 | 0.310 | 0.303 |
+
+The new files had zero median major faults and under one millisecond of
+process CPU per open. Darwin sampling found 686 of 731 dlopen samples in
+`mapSegments → fcntl → __fcntl` and four in `registerSignature`. The stack
+identifies a wait location. It cannot identify the kernel policy responsible.
+Copying fewer bytes to a new inode did little for this wait. Reopening a
+protected inode in a separate process had the largest effect.
+
+The sampled loader also held its process-wide write lock. Four simultaneous
+first opens on threads of one process took 162–332 ms in four trials.
+Preflight left the subsequent first load expensive. A separate five-pair
+control including process launches reduced median elapsed time for four
+new files from 219.64 to 98.27 ms with four independent processes. Thus the
+caller can overlap independent requests without reordering a model history.
+
+### Release SDK
+
+Each pair uses a new directory per build and checks that a fresh second process
+uses that build's original verified file. The builds receive identical model
+bytes. Both runs alternate build order. All 64 pairs per model from two
+32-pair runs are included. The one-minute host load averages started at
+41.4 and 12.7 on 14 logical CPUs. Values are medians in milliseconds.
+`verifiedLoadNS` starts after the probe computes the source reference and
+ends at the returned library. The last two columns start before referencing
+and include preparation and the first transient evaluation with zero history.
+
+| Model | Verified new | Verified reuse | Reuse faster | Through first result, new | Through first result, reuse |
+|---|---:|---:|---:|---:|---:|
+| BULK | 42.490 → 39.796 | 1.620 → 1.234 | 62/64 | 45.920 → 44.230 | 5.290 → 4.923 |
+| CMG | 52.577 → 50.948 | 2.021 → 1.442 | 61/64 | 57.777 → 55.467 | 6.105 → 5.458 |
+| IMG | 47.783 → 45.610 | 1.398 → 1.088 | 59/64 | 51.626 → 49.774 | 4.832 → 4.640 |
+| SOI 101 | 124.003 → 123.042 | 12.291 → 7.126 | 64/64 | 134.952 → 133.223 | 21.569 → 16.279 |
+
+Verified new loads improved in 38, 38, 40 and 30 pairs respectively. For SOI,
+the first run went from 127.137 to 131.356 ms and the second from 110.485
+to 109.941 ms. A consistent single-file first-open improvement was not
+established. The reuse improvement survived both load conditions.
+
+### Four independent CLI evaluations
+
+The same candidate binary ran all six conditions. Medians with interquartile
+ranges in milliseconds include command launch, one full DC request per family,
+all checks, report persistence, reload and exit. Each of 24 pairs compares
+all six sets of four reports byte for byte with a fresh private run. The
+private parallel control separates the scheduling gain from retained storage.
+
+| Storage | Serial | Four processes |
+|---|---:|---:|
+| Private | 437.99 [426.05, 447.98] | 170.56 [162.43, 180.16] |
+| First kept load | 428.20 [411.56, 440.67] | 164.41 [154.39, 174.57] |
+| Kept reuse | 178.99 [173.85, 186.03] | 63.03 [58.97, 65.62] |
+
+Run the following from the performance tool directory with two Release probes,
+the candidate CLI and a gate directory containing the original DC requests.
+The supplied inputs identify requests only. Recompute the independent
+[evaluation checks](../OSDIEvaluationVerification/DESIGN.md#image-lifetime-checks)
+outside these intervals. Python drives the comparison only.
+
+```sh
+for run in 1 2; do
+  python3 compare_image_loading.py --manifest "$MANIFEST" --baseline "$OLD_PROBE" \
+    --candidate "$PROBE" --pairs 32 --output "$RESULTS/sdk-$run" || exit 1
+done
+python3 compare_image_loading.py --manifest "$MANIFEST" --cli "$CLI" \
+  --inputs "$INPUTS" --pairs 24 --output "$RESULTS/cli"
+```
+
+Pool the two SDK sample arrays by build, phase and family before computing
+medians. Retain both per-run summaries. The CLI group totals measure wall
+time, including contention. They cannot predict a circuit simulation time.

@@ -203,6 +203,10 @@ row, or if a named test or tool does not exist.
 | PRE-1 | `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `verify_families.py` |
 | PRE-2 | `laterModelsShareParameterMetadataAndKeepTheirOwnLimits`, `mixedParameterRunsRespectScopeOrderLimitsAndFailureIsolation`, `explicitPreviousStateProducesCandidateWithoutImplicitAcceptance` |
 | PRE-3 | `compare_preparation.py`, `verify_performance.py` |
+| IMG-1 | `verify_image_directory.py`, `verify_capabilities.py` |
+| IMG-2 | `keptImageRequiresSourceTerminationAndFreshLimits`, `changedKeptCopiesAreRefusedAndLeftInPlace`, `verify_image_directory.py` |
+| IMG-3 | `keptAcquisitionRechecksTheNameAfterSourceClose`, `ConcurrentLimitBinding`, `modelsOfOneImageKeepIndependentStateDuringConcurrentEvaluation` |
+| IMG-4 | `compare_image_loading.py`, `verify_families.py`, `verify_capabilities.py` |
 
 CI runs all Swift tests. `verify_families.py`, `verify_capabilities.py` and
 `verify_performance.py` need compiled models that are not redistributed, so they run
@@ -250,3 +254,17 @@ is authorized by a faster preparation.
 
 These checks qualify the declared cases only. All input, history, precision and
 independent circuit obligations of the caller remain unchanged.
+
+## Verified image reuse
+
+| ID | Owner and contract | Acceptance |
+|---|---|---|
+| **IMG-1** | The CLI can opt into the SDK's kept model images with a caller-owned private directory. A first inspect, preparation or evaluation can create the image. Precision keeps its requested staging parent and always stages the worker privately. Omission preserves the default private load. | Compare first use and reuse against private reports. Reject invalid directories and conflicting precision locations. |
+| **IMG-2** | Publish only a complete, protected, independently verified file under its SHA-256 name, without overwriting another publisher. The file represents bytes only. Every acquisition still needs all original source pages, the exact terminal receipt, successful close, an independent whole-file hash, final identity and protection checks and the original COSDI admission. | Exercise simultaneous publication, tamper, changed source, tighter limits, failed close, cancellation and file replacement during the join. |
+| **IMG-3** | Overlap independent checks on existing images. Join both before native admission. Source and cleanup errors remain observable. Never reuse a handle, model state, previous inputs, accepted histories or numerical evidence across acquisitions. | Preserve LIM-6, PRE-1, PRE-2, PRF-4 and QF-1 through QF-3. Check the join and competing publishers in KeptAdmission.tla. |
+| **IMG-4** | Independent model requests may run in bounded separate processes under caller control. No reordering of dependent evaluations. Charge every first creation and wait for all workers. | Measure the four real models on empty and populated directories separately. Distinguish single-model latency, aggregate wall time and the existing SDK kept baseline. Verify all contexts outside timing. |
+
+This revision preserves the default private path, the native loader flags, public
+request and report formats, precision policy and all caller obligations for input
+domains and history. No model compilation, automatic eviction or persistence
+outside a caller-selected directory is authorized by a load.

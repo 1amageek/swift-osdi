@@ -501,3 +501,28 @@ and precision contracts remain unchanged.
 Keep compiler, artifact digests, budgets and alternating direct runs fixed.
 Record load, spread and failures. Performance cannot establish source
 equivalence, device physics or an all-history circuit guarantee.
+
+## Verified image lifetime
+
+The [image contract](SPEC.md#verified-image-reuse) spans three owners.
+
+    external compiler -> exact model and declared reference
+      -> caller schedules independent osdi commands with a bounded process count
+      -> CLI selects private or kept model storage
+      -> Runtime joins original and staged file checks -> COSDI admission
+      -> one library owner -> separate models -> close -> unload
+
+A retained file is a reusable input to admission. Only the loader can issue a
+library. Only a successful command can issue its report. The caller owns the
+directory lifetime and the ordering of dependent requests. Source access,
+independent verification, descriptor limits, model setup, state and numerical
+results never come from a previous run. Reuse within one loaded library already
+uses the existing immutable catalogs and counted leases. No global handle pool
+or new production dependency is needed.
+
+Native calls in one process contend on the observed dyld loader lock. Keep one
+command per process and let the caller schedule independent first loads. The
+[CLI](Sources/OSDICLI/DESIGN.md) owns policy selection. The
+[loader](Sources/OSDIRuntime/LibraryLoading/DESIGN.md) owns publication and
+revalidation. The [measurement protocol](Tools/OSDIPerformanceVerification/DESIGN.md)
+separates fresh, retained and concurrent measurements.

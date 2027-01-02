@@ -64,7 +64,9 @@ def check(point, args, receipts):
         'previousState': point.get('states', [0] * reference['stateCount'])}
     request_path, report_path = args.output / f'{label}-request.json', args.output / f'{label}-report.json'
     save(request_path, request)
-    message = run([args.cli, 'evaluate', '--request', request_path, '--output', report_path], args.output, label + '-cli', receipts)
+    storage = ['--image-directory', args.image_directory] if 'family' in point and args.image_directory else []
+    message = run([args.cli, 'evaluate', '--request', request_path, '--output', report_path, *storage],
+                  args.output, label + '-cli', receipts)
     report = json.loads(report_path.read_bytes())
     require(report['succeeded'] and same_json(report['input'], request), f'{label}: failed or wrong request')
     require(report['requestBinding'] == dict(sha256=digest(request_path), byteCount=request_path.stat().st_size),
@@ -268,5 +270,6 @@ if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
     for name in ['--manifest', '--cli', '--oracle', '--compiler', '--output']:
         parser.add_argument(name, type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument('--image-directory', type=Path, help='Explicit private directory for verified BSIM images')
     parser.add_argument('--library-ids', nargs='+', required=True, help='The model families of the manifest to verify')
     verify(parser.parse_args())

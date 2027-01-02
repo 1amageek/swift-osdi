@@ -146,3 +146,20 @@ ordering, types, diagnostics or flags fail the check. A refused evaluation
 publishes no preparation, so only its identity, context and typed refusal can
 be checked. The capability fixture exposes the actual flag word via a residual,
 including operating-point off and on, without changing the product JSON schema.
+
+## Image lifetime checks
+
+`verify_families.py` and `verify_capabilities.py` accept an optional
+`--image-directory DIR` for the real-model CLI requests. Run them against
+an empty, dedicated mode 0700 directory and keep the direct C observer on
+the original files. The default gate uses the private path in a clean build.
+Check the saved reports across both policies as well as against the observer.
+
+`verify_image_directory.py --cli CLI --point REQUEST --precision PRECISION --output NEW`
+takes a qualified ordinary evaluation request and the successful
+`evaluate-request.json` from `OSDIPrecisionVerification/verify_cli.py`.
+It uses disposable copies for negative checks. Four simultaneous inspections
+race to publish one file. Private and retained evaluations must match exactly
+with no replacement on reuse. Wrong permissions, a directory alias, a report
+inside the store, changed source bytes, changed retained bytes and inconsistent
+precision locations must fail. Only the model survives a precision close.
